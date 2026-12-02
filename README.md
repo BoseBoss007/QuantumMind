@@ -24,27 +24,48 @@ See the paper (`paper/paper.pdf`) for full tables, confusion matrices, training 
 
 ```mermaid
 flowchart TD
-  subgraph SRC[Raw sources - not redistributed]
-    W[WESAD: E4 wrist CSVs + protocol timing]
-    A[AMIGOS: preprocessed .mat, 20 trials/person]
-    S[StudentLife: phone sensing + PHQ-9/PSS]
-    G[GAD-7 survey: items + response times]
-  end
-  W --> FW[extract_wesad.py<br/>60 s windows: HR/HRV/EDA/TEMP/ACC]
-  A --> FA[extract_amigos.py<br/>per-trial ECG/GSR + SAM ratings]
-  S --> FS[behaviour summaries + PHQ-9 label]
-  G --> FG[latency features only<br/>answers excluded to avoid circularity]
-  FW & FA & FS & FG --> DP[(data/processed/*.csv<br/>real rows only)]
-  DP --> SP[data_splits.py<br/>WESAD/AMIGOS: split by SUBJECT<br/>GAD-7/StudentLife: stratified, 1 row = 1 person]
-  SP --> PRE[mi_pca_reduce.py<br/>standardise -> PCA(4)<br/>fit on TRAIN only -> angles in 0..pi]
-  SP --> CL[train_classical*.py<br/>LogReg / SVM / RF / XGB / MLP<br/>tune on VAL, refit train+val, test once]
-  PRE --> Q[vqc.py - 4-qubit VQC]
-  subgraph VQC[4 qubits / 3 layers / 36 quantum params]
-    E[Encoding: angle | amplitude | re-upload | hybrid] --> L[3 x Rot + CNOT-ring layers] --> M[PauliZ x4] --> H[linear head -> class probs or score]
-  end
-  Q --> E
-  CL & H --> R[(results/*  tables, predictions, epoch histories)]
-  R --> V[visualise results -> paper/figs]
+
+    subgraph SRC["Raw Sources - Not Redistributed"]
+        W["WESAD: E4 wrist CSVs and protocol timing"]
+        A["AMIGOS: Preprocessed MAT files, 20 trials/person"]
+        S["StudentLife: Phone sensing and PHQ-9/PSS"]
+        G["GAD-7: Survey items and response times"]
+    end
+
+    W --> FW["extract_wesad.py: 60-second windows - HR, HRV, EDA, TEMP, ACC"]
+    A --> FA["extract_amigos.py: Per-trial ECG/GSR and SAM ratings"]
+    S --> FS["Behaviour summaries and PHQ-9 labels"]
+    G --> FG["Latency features only - Answers excluded to avoid circularity"]
+
+    FW --> DP[("data/processed/*.csv - Real rows only")]
+    FA --> DP
+    FS --> DP
+    FG --> DP
+
+    DP --> SP["data_splits.py: Subject-based splitting for WESAD/AMIGOS; stratified splitting for GAD-7/StudentLife"]
+
+    SP --> PRE["mi_pca_reduce.py: Standardisation and PCA(4); fit on TRAIN only; angles in 0 to pi"]
+    SP --> CL["train_classical.py: LogReg, SVM, RF, XGB, MLP; tune on VAL, refit train+val, test once"]
+
+    PRE --> Q["vqc.py: 4-qubit Variational Quantum Circuit"]
+
+    subgraph VQC["Quantum Circuit: 4 Qubits, 3 Layers, 36 Parameters"]
+        E["Encoding: Angle, Amplitude, Re-upload, Hybrid"]
+        L["3 Rot Layers with CNOT-Ring Entanglement"]
+        M["Pauli-Z Measurements on 4 Qubits"]
+        H["Linear Head: Class Probabilities or Regression Score"]
+
+        E --> L
+        L --> M
+        M --> H
+    end
+
+    Q --> E
+
+    CL --> R[("Results: Tables, Predictions and Training Histories")]
+    H --> R
+
+    R --> V["Visualisation and Research Paper: Figures and Performance Comparisons"]
 ```
 
 ![encoding pipeline](docs/architecture_encoding_pipeline.png)
