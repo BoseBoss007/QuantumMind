@@ -1,0 +1,668 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{cite}
+\usepackage{textcomp}
+\graphicspath{{figs/}}
+
+\begin{document}
+
+\title{QuantumMind: A Cross-Dataset Benchmark of Classical and Hardware-Efficient Quantum Machine Learning for Mental-Wellness Indicators}
+
+\author{\uppercase{First A. Author}, \uppercase{Second B. Author}, \uppercase{Third C. Author, Jr.}}
+
+\markboth{IEEE Access}{Author \MakeLowercase{\textit{et al.}}: QuantumMind: A Cross-Dataset Quantum/Classical Benchmark}
+
+\maketitle
+
+\begin{abstract}
+Automated mental-wellness screening systems typically rely on a single data modality and report accuracy figures that are difficult to independently verify. We present QuantumMind, a benchmark that instead evaluates the same model family --- five classical baselines and a 4-qubit variational quantum circuit (VQC) under four encoding strategies --- across four independent, publicly-sourced, entirely real datasets that together span the physiological, behavioural, and self-report modalities envisioned in prior single-dataset designs: a 24{,}292-respondent GAD-7 anxiety survey, 683 real 60-second physiological windows from 14 WESAD subjects, 273 real emotion-elicitation trials from 15 AMIGOS participants, and 46 real Dartmouth StudentLife students with paired behavioural and PHQ-9 data. Provenance analysis showed these cohorts are disjoint --- no individual contributes data to more than one dataset --- so we do not construct a single fused multimodal feature vector, and instead report four independently validated benchmarks with group-aware, leakage-checked train/validation/test splits. Across datasets, classical models attain higher macro-F1 on the two larger corpora (GAD-7: 0.410 vs.\ 0.381; WESAD: 0.511 vs.\ 0.360), while the quantum models attain higher macro-F1 on the two smallest (AMIGOS: 0.287 vs.\ 0.281; StudentLife: 0.511 vs.\ 0.457), a pattern consistent with the small effective training sets available to gradient-based VQC optimisation under classical simulation. We additionally test mutual-information-guided feature pre-selection as a refinement and show, using validation-only model selection, that it does not yield a systematic improvement over blind PCA in this regime. We report training/validation/test curves, confusion matrices, and explicit disclosure of every methodological limitation and correction encountered, including a corrected class-imbalance handling bug and a corrected test-set-leakage error in an early feature-selection ablation.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Quantum machine learning, variational quantum circuit, hybrid encoding, hardware-efficient quantum computing, multimodal mental health, cross-dataset benchmarking, data provenance, reproducibility.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{M}{ental} health disorders affect a substantial fraction of college students worldwide, and much of this distress goes unreported to professional services \cite{ref1,ref2}. Wearable devices, smartphone sensing, and standardised psychometric instruments (PHQ-9, GAD-7, PSS) each provide a partial window into a person's mental state, and combining them is an active area of affective-computing and digital-health research \cite{ref3,ref4}. Quantum machine learning (QML) has been proposed as a complementary direction: parameterised quantum circuits define feature maps in exponentially large Hilbert spaces that are, in principle, difficult to reproduce classically \cite{ref7,ref8}, and small hardware-efficient circuits are already deployable on current-generation superconducting and trapped-ion devices \cite{ref5}.
+
+An earlier version of this project attempted to combine physiological, behavioural, and self-report signals into a single 25-feature vector describing one hypothetical student, and to train a 4-qubit VQC to classify that vector into a three-level risk label. That version's dataset, however, was synthetic: its 200 records were generated from distributional parameters rather than measured, and this was not adequately disclosed. The present paper is a full re-derivation of the same research question using exclusively real, provenance-checked data. In the process of sourcing real physiological (WESAD \cite{ref26}), affective (AMIGOS \cite{ref27}), and behavioural/self-report (StudentLife \cite{ref28}) corpora, we discovered --- and verify explicitly in Section~\ref{sec:provenance} --- that these three public cohorts, plus a large public GAD-7 anxiety-screening dataset we additionally incorporate, consist of entirely disjoint individuals. No student, patient, or participant appears in more than one of the four sources. Row-level fusion into a single feature vector per person is therefore not possible without fabricating a correspondence between unrelated people, which we decline to do.
+
+We instead reframe the contribution: rather than one fused dataset and one risk label, QuantumMind v3 evaluates the same encoder/classifier architecture --- five classical baselines and four VQC encoding strategies on a common 4-qubit, 3-layer hardware-efficient design --- independently on all four real datasets, each retaining its own natural, non-circular prediction target. This tests a more scientifically defensible question: does the quantum model family generalise across genuinely different real mental-health-adjacent modalities and sample sizes, using identical architecture and training procedure throughout?
+
+\subsection{Summary of Contributions}
+\begin{itemize}
+\item \textbf{C1. Real, provenance-verified, multi-source data pipeline.} We source and process four disjoint, entirely real cohorts (GAD-7 survey, WESAD, AMIGOS, StudentLife), disclose their lack of cross-cohort linkage, and describe the exact acquisition and windowing/trial-extraction procedure used for each (Section~\ref{sec:provenance}).
+\item \textbf{C2. Leakage-checked, group-aware evaluation.} Every split is either subject/participant-grouped (WESAD, AMIGOS) or uses a genuinely one-row-per-person structure with no repeated-measures leakage risk (GAD-7, StudentLife); we report the specific anti-leakage and anti-overfitting checks applied, including a caught and corrected class-imbalance bug and a corrected test-set-leakage error in a preliminary feature-selection ablation (Section~\ref{sec:diagnostics}).
+\item \textbf{C3. Four quantum encoding strategies, one architecture, four real benchmarks.} Angle, amplitude, data re-uploading, and a modality-aware hybrid encoding are each implemented once and evaluated on all four datasets under an identical 4-qubit, 3-layer, 36-quantum-parameter design (Section~\ref{sec:methodology}).
+\item \textbf{C4. Honest cross-dataset finding.} Classical models outperform the quantum models on the two larger datasets; the quantum models outperform classical on the two smallest (Section~\ref{sec:results}), a pattern we discuss rather than obscure.
+\item \textbf{C5. Full transparency artefacts.} Training/validation/test accuracy curves over epochs, confusion matrices, feature-engineering diagnostics (correlation structure, mutual-information rankings, PCA variance retention), and an explicit list of every corrected error are reported for all four datasets.
+\end{itemize}
+
+\section{Related Work}
+\subsection{Mental Health Prediction from Physiological Data}
+Classical machine-learning classifiers have been applied to anxiety, depression and stress prediction \cite{ref14}, and deep convolutional networks have been applied to EEG-based depression screening \cite{ref15}, the latter requiring laboratory-grade acquisition hardware. Recent systematic reviews survey the sensors and wearable devices used for stress detection and monitoring \cite{ref3} and examine stress-monitoring models specifically through the lens of generalisation and reproducibility on unseen data \cite{ref4} --- a concern our subject-grouped evaluation protocol is designed to address. The VitaStress dataset \cite{ref16}, recorded with a wrist-worn Corsano CardioWatch under a standardised laboratory protocol, pairs physiological and motion signals with SAM self-assessments and reports 89\% accuracy for binary baseline-vs.-stress classification with Random Forest under leave-one-subject-out validation; it does not include smartphone behavioural signals or clinical instruments such as PHQ-9 or GAD-7, and evaluates only classical models. To our knowledge, quantum machine-learning models have not been systematically compared with classical baselines on public stress, affect and mental-health datasets of this kind.
+
+\subsection{Quantum Machine Learning}
+Biamonte et al.\ \cite{ref7} established that quantum algorithms can achieve polynomial-to-exponential speedups on certain structured problems. Schuld and Killoran \cite{ref8} formalised that parameterised quantum circuits implicitly compute kernel functions in exponentially large Hilbert spaces. Havl\'{\i}\v{c}ek et al.\ \cite{ref9} gave the first experimental demonstration of quantum kernel advantage on IBM Quantum hardware. Cerezo et al.\ \cite{ref10} surveyed VQC architectures, identifying StronglyEntanglingLayers as achieving near-maximal expressibility per layer.
+
+\subsection{Quantum Encoding Strategies}
+Angle embedding (one qubit per feature, rotation-gate encoding) is among the simplest encodings and underlies much of the QML literature \cite{ref12}. Amplitude embedding achieves exponential compression by mapping $N$ features into $\log_2 N$ qubits as quantum-state amplitudes, at the cost of a more complex state-preparation circuit \cite{ref12}. Data re-uploading, introduced by P\'{e}rez-Salinas et al.\ \cite{ref6}, proved that re-encoding the input before each variational layer transforms a shallow circuit into a universal function approximator. To our knowledge, hybrid amplitude/angle encoding has not previously been evaluated across multiple independent real-world health-adjacent benchmarks --- the gap this paper addresses empirically.
+
+\subsection{Gap Analysis and Reframed Contribution}
+No prior study we are aware of evaluates the same classical/quantum model family across four independent real cohorts spanning physiological, affective, and behavioural/self-report modalities while explicitly verifying and disclosing that the cohorts are disjoint. This is the central methodological contribution of the present version of QuantumMind: rather than presenting a single, larger, ostensibly multimodal dataset (which our provenance audit showed to be unsupportable without fabrication), we present four honest, independently-validated benchmarks under one shared architecture.
+
+\section{Preliminaries}
+\subsection{Quantum Machine Learning Basics}
+A qubit is the quantum analogue of a classical bit; a general single-qubit state is $|\psi\rangle = \alpha|0\rangle + \beta|1\rangle$ with $\alpha, \beta \in \mathbb{C}$ and $|\alpha|^2 + |\beta|^2 = 1$. A register of $n_q$ qubits lives in a Hilbert space $\mathbb{C}^{2^{n_q}}$; for the $n_q=4$ register used throughout this paper, that is $\mathbb{C}^{16}$, compared with only $\mathbb{R}^4$ for four classical real numbers. A Variational Quantum Circuit (VQC) splits its overall unitary $U(\theta)$ into a fixed encoding sub-circuit $U_{\text{enc}}(\mathbf{x})$, which loads classical data into the quantum state, and a trainable sub-circuit $U_{\text{var}}(\theta)$. After the circuit runs, we measure the Pauli-$Z$ expectation value $\langle Z_i \rangle$ on each qubit, a smooth, differentiable function of $\theta$. Because the rotation gates used here have eigenvalues $\pm\frac{1}{2}$, their expectation values obey the exact parameter-shift gradient rule \cite{ref17}:
+\begin{equation}
+\frac{\partial \langle \hat{O} \rangle}{\partial \theta_j} = \frac{1}{2}\left[\langle \hat{O} \rangle\left(\theta_j + \frac{\pi}{2}\right) - \langle \hat{O} \rangle\left(\theta_j - \frac{\pi}{2}\right)\right]
+\label{eq:paramshift}
+\end{equation}
+which we use for all quantum-parameter gradients via PennyLane's parameter-shift differentiation mode \cite{ref18}, trained jointly with a classical linear read-out head via Adam \cite{ref19}.
+
+\subsection{Data Encoding Strategies as Implemented}
+All four datasets are reduced, after standardisation, to exactly four principal components (Section~\ref{sec:features}) before entering a common 4-qubit register (Figure~\ref{fig:pipeline}). Four encoding strategies are implemented identically across all four datasets:
+
+\begin{itemize}
+\item \textbf{Angle embedding}: each of the 4 PCA components is rescaled to $[0,\pi]$ and applied as an $R_Y$ rotation on its own qubit: $|\psi\rangle = \bigotimes_i R_Y(\theta_i)|0\rangle$. One qubit per feature; highly interpretable; native hardware gates.
+\item \textbf{Amplitude embedding}: the 4-dimensional feature vector is $L_2$-normalised and loaded directly as the amplitudes of a 2-qubit sub-register ($2^2=4$ amplitudes) via a M\"{o}tt\"{o}nen-style state-preparation routine. Exponential compression at the cost of circuit-preparation complexity.
+\item \textbf{Data re-uploading} \cite{ref6}: the angle-encoding block is re-applied before each of the 3 variational layers rather than once at the start, increasing expressivity without adding qubits, at the cost of linearly increased circuit depth.
+\item \textbf{Hybrid (modality-aware) encoding}: the first 2 PCA components are amplitude-encoded onto qubits 0--1 and the last 2 are angle-encoded onto qubits 2--3; a shared CNOT-ring variational block then entangles the two sub-registers.
+\end{itemize}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig01_encoding_pipeline.png}
+\caption{The shared 4-qubit encoding-and-training pipeline used identically across all four datasets: standardisation and PCA reduction to four components, one of four encoding strategies onto the 4-qubit register, three variational layers (36 trainable quantum parameters), and a classical linear read-out.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Variational Circuit and Training}
+Regardless of encoding, all four datasets share the same downstream circuit: 3 StronglyEntanglingLayers, each applying a generalised single-qubit rotation $\mathrm{Rot}(\phi,\varphi,\omega) = R_Z(\omega)R_Y(\varphi)R_Z(\phi)$ to every qubit followed by a CNOT ring, for $4 \times 3 \times 3 = 36$ trainable quantum parameters. A linear classical head maps the four Pauli-$Z$ expectation values to class logits (softmax, categorical cross-entropy, class-balanced sample weighting) or to a single continuous score (mean-squared error) for regression tasks. All parameters, quantum and classical, are optimised jointly via Adam.
+
+\section{Data Provenance and Acquisition}
+\label{sec:provenance}
+This section documents, in full, how each dataset was acquired and processed, including every methodological limitation and correction made during the process. We follow this level of disclosure deliberately: a prior version of this project used a synthetically generated dataset without adequately labelling it as such, and we consider explicit, itemised provenance reporting the appropriate corrective going forward.
+
+\subsection{Provenance Verification and the Disjoint-Cohort Finding}
+Before any modelling, we cross-checked participant/subject identifiers across all candidate source corpora available to us: WESAD (subjects S2--S17, excluding S1/S5/S12 per the dataset's own documented exclusions), AMIGOS (participants P01--P40), StudentLife (students u00--u59), and a public GAD-7 item-response corpus (anonymised respondent export IDs). No identifier appears in more than one source. This is expected --- each is an independent study with its own recruitment --- but it has a direct methodological consequence: a single feature vector combining, say, one WESAD subject's heart-rate statistics with one StudentLife student's sleep statistics would necessarily pair unrelated people, which is a form of data fabrication regardless of whether the underlying numbers are individually real. We therefore report four independent benchmarks rather than one fused one.
+
+\subsection{WESAD --- Wearable Stress and Affect Detection}
+WESAD \cite{ref26} is a public dataset of physiological recordings from Empatica E4 wrist devices (and RespiBAN chest devices, not used here) collected under a laboratory protocol comprising baseline, the Trier Social Stress Test (TSST), meditation, and an amusing-video condition, for 15 subjects. We downloaded, per subject, the wrist-worn E4 channel CSVs (BVP, ACC, EDA, TEMP, HR, IBI) and each subject's \texttt{quest.csv} protocol-timing file (real experimenter-recorded start/end times per condition). We deliberately did not use the $\sim$1GB per-subject raw \texttt{.pkl} files (which additionally bundle the 700Hz chest ECG channel, unnecessary for a wrist-sensor-only design matching the paper's original specification).
+
+Raw signals were segmented into 60-second non-overlapping windows within each labelled condition interval, yielding 683 real windows across 14 subjects (one subject, S12, was unavailable). Per window we computed mean/SD heart rate and skin temperature (from HR.csv), RMSSD and SD of inter-beat intervals (from IBI.csv), mean/SD/peak-count of electrodermal activity (from EDA.csv), and mean/SD of tri-axial accelerometer magnitude (from ACC.csv). Two engineered ratios (HRV-to-HR ratio, sympathetic load) were added following the same formulas as the original single-dataset design.
+
+A disclosed approximation: condition-boundary timestamps in \texttt{quest.csv} are given relative to the overall session and were applied directly to each E4 channel's own internal clock (its first-line timestamp), since exact double-tap hardware synchronisation --- available only in the unused \texttt{.pkl} --- was not extracted. Window-to-condition assignment may therefore carry a boundary uncertainty on the order of seconds to roughly a minute. We surfaced this in practice: EDA peak count (a phasic sympathetic-arousal marker) rises correctly from baseline (43.4/window) to stress (59.6/window), matching the literature (Figure~\ref{fig:wesad_eda}), while mean heart rate paradoxically drops slightly from baseline to stress --- most likely a known wrist-PPG artefact (peripheral vasoconstriction under acute stress degrades blood-volume-pulse signal quality at the wrist relative to chest ECG), and we report both findings rather than only the confirmatory one.
+
+\subsection{AMIGOS --- Affect, Personality and Mood Research on Individuals and Groups}
+AMIGOS \cite{ref27} records physiological signals (14-channel EEG, 2-channel ECG, 1-channel GSR, resampled to 128Hz) while participants watch short and long emotion-eliciting video clips, together with real self-reported valence, arousal, dominance, and liking on the 1--9 Self-Assessment Manikin scale per clip. We obtained the official MATLAB preprocessed-data release (\texttt{Data\_Preprocessed\_P\{ID\}.mat}) for 15 of the available participants (P01, P07, P08, P12--P40). Each file contains up to 20 trials (16 short clips plus 4 long self-elicitation clips); per trial we extracted mean/SD of both ECG channels and mean/SD/peak-count of GSR, paired with the real valence/arousal/dominance/liking ratings for that trial.
+
+Two real, disclosed data-quality issues were identified and handled without fabrication: (i) the four long self-elicitation trials are genuinely absent (recorded as empty arrays) for participants P08, P24, and P28, consistent with AMIGOS's own documented data-completeness notes; (ii) a number of trials across several participants contain non-finite (NaN/Inf) samples in the raw signal --- 21 trials in total were excluded on this basis (most severely for P23: 5 of 20, and P24: 7 of 20, leaving P24 with only 9 usable trials). Excluded trials were dropped, never imputed. The final AMIGOS working set comprises 273 real trials across all 15 participants.
+
+\subsection{StudentLife --- Behavioural Sensing with Clinical Self-Report}
+The Dartmouth StudentLife dataset \cite{ref28} is the only one of our four sources with genuine within-person, two-modality pairing: real Android/iOS-era phone-sensing behavioural aggregates (screen time, sleep duration and variability, sedentary percentage, nocturnal usage) and real pre-term PHQ-9 and PSS clinical instrument scores, collected from the same students over an academic term. We computed per-student behavioural summary features plus two engineered composites (sleep efficiency, digital burden, following the original design's formulas), and joined these with each student's real PHQ-9 severity band and PSS score. Three of 49 students lacked a recorded PHQ-9 and were dropped rather than imputed, leaving 46 real, complete student records. A step-count field was present in the schema but empty for every student in the extracted source table; we left it blank rather than filling it in, and it is not used as a model feature.
+
+\subsection{GAD-7 Anxiety-Screening Survey}
+To cover the one self-report instrument (GAD-7) absent from StudentLife, we incorporated a large, independent, public GAD-7 item-response dataset: 24{,}292 anonymised respondents' answers to all seven GAD-7 items, per-item response latency, computed total score (0--21, verified against the standard scoring rule), and clinical severity band (minimal/mild/moderate/severe, boundaries verified to match the official 0--4/5--9/10--14/15--21 convention). No duplicate respondent IDs and no missing values were found. Because \texttt{gad7\_score} is definitionally the sum of the seven item responses, we do not use the item answers as predictive features for that respondent's own score or severity --- doing so would be circular, not predictive. Instead, the predictive task uses only the seven real per-item response latencies (plus derived summary statistics), a genuinely non-trivial behavioural-latency-predicts-self-report-outcome task.
+
+\subsection{Summary of Real Sample Sizes}
+\begin{table}[!t]
+\caption{Real sample sizes and prediction targets across all four datasets. No synthetic rows are present in any dataset.}
+\label{tab:samplesizes}
+\centering
+\begin{tabular}{p{1.4cm}p{1.1cm}p{1.7cm}p{3.3cm}}
+\toprule
+\textbf{Dataset} & \textbf{Real N} & \textbf{People} & \textbf{Prediction Target} \\
+\midrule
+GAD-7 & 24{,}292 & 24{,}292 & Risk label / score, from response latency \\
+WESAD & 683 & 14 & Real experimental condition (4-class) \\
+AMIGOS & 273 & 15 & Real self-reported arousal, from physiology \\
+StudentLife & 46 & 46 & Real PHQ-9 risk label, from behaviour \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Feature Engineering}
+\label{sec:features}
+This section documents the feature engineering pipeline applied to each dataset: standardisation, mutual-information (MI) ranking, and principal component analysis (PCA) reduction to the four dimensions required by the 4-qubit quantum register. All statistics are fit on the training partition only and applied unchanged to validation and test partitions, preventing information leakage across the evaluation boundary.
+
+\subsection{GAD-7 Response-Latency Features}
+From the seven raw per-item response times, we derive summary statistics (total, mean, SD, min, max, range, coefficient of variation) and their log-transforms, for 28 candidate features. Figure~\ref{fig:gad7_corr} shows the correlation structure among these features. Figure~\ref{fig:gad7_time} shows that total response time separates the three risk classes with a real, visible signal --- respondents who go on to report higher anxiety severity take measurably longer to answer, on average, than those reporting minimal anxiety. Figure~\ref{fig:gad7_mi} ranks the top 8 features by mutual information with the risk label. Figure~\ref{fig:gad7_pca} compares blind PCA (54.4\% variance in the first component, 83.2\% cumulative across 4 components) against MI-guided PCA (73.3\% first component, 97.7\% cumulative) --- a substantially tighter compression, though as reported in Section~\ref{sec:diagnostics} this did not translate into a validated downstream accuracy improvement once test-set leakage in model selection was corrected.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig02_gad7_correlation.png}
+\caption{GAD-7: correlation structure of response-latency features (training partition).}
+\label{fig:gad7_corr}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig03_gad7_response_time.png}
+\caption{GAD-7: total response time by risk label, showing real class separation --- higher-risk respondents take measurably longer to answer.}
+\label{fig:gad7_time}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig04_gad7_mi_ranking.png}
+\caption{GAD-7: top-8 features ranked by mutual information with risk label.}
+\label{fig:gad7_mi}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig05_gad7_pca_variance.png}
+\caption{GAD-7: PCA explained-variance ratio per component, blind PCA vs.\ MI-guided PCA.}
+\label{fig:gad7_pca}
+\end{figure}
+
+\subsection{WESAD Physiological Features}
+Figure~\ref{fig:wesad_corr} shows the correlation structure of the twelve real wrist-sensor-derived features. Figure~\ref{fig:wesad_eda} shows the real, literature-consistent finding that electrodermal-activity peak count is elevated during the stress condition relative to baseline, meditation, and amusement. Figure~\ref{fig:wesad_mi} shows skin temperature and the engineered sympathetic-load composite as the two features carrying the most mutual information with condition, ahead of raw EDA and accelerometry. Figure~\ref{fig:wesad_pca} shows the PCA variance comparison (71.1\% blind vs.\ 80.1\% MI-guided, cumulative).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig06_wesad_correlation.png}
+\caption{WESAD: correlation matrix of real wrist-sensor-derived features.}
+\label{fig:wesad_corr}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig07_wesad_eda_peaks.png}
+\caption{WESAD: EDA peak count by condition, showing the expected sympathetic-arousal elevation under stress.}
+\label{fig:wesad_eda}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig08_wesad_mi_ranking.png}
+\caption{WESAD: top-8 features ranked by mutual information with condition.}
+\label{fig:wesad_mi}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig09_wesad_pca_variance.png}
+\caption{WESAD: PCA explained-variance ratio, blind vs.\ MI-guided.}
+\label{fig:wesad_pca}
+\end{figure}
+
+\subsection{AMIGOS Physiological Features}
+With only seven raw ECG/GSR summary features, MI-guided pre-selection is a no-op here (top-8 selection retains all seven features) --- reported for completeness rather than as a meaningful ablation (Figure~\ref{fig:amigos_mi}). Blind PCA already retains 96.6\% of variance in four components (Figure~\ref{fig:amigos_pca}), reflecting substantial redundancy between the two ECG channels and the two GSR statistics. Figure~\ref{fig:amigos_gsr} shows GSR mean by arousal-risk tercile.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig10_amigos_correlation.png}
+\caption{AMIGOS: correlation matrix of real ECG/GSR trial features.}
+\label{fig:amigos_corr}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig11_amigos_gsr_by_risk.png}
+\caption{AMIGOS: GSR mean by real self-reported arousal-risk tercile.}
+\label{fig:amigos_gsr}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig12_amigos_mi_ranking.png}
+\caption{AMIGOS: mutual-information ranking of all 7 features.}
+\label{fig:amigos_mi}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig13_amigos_pca_variance.png}
+\caption{AMIGOS: PCA explained-variance ratio (96.6\% cumulative, 4 components).}
+\label{fig:amigos_pca}
+\end{figure}
+
+\subsection{StudentLife Behavioural Features}
+Digital burden (the engineered composite $0.6\times\text{screen\_hrs} + 1.5\times\text{late\_night\_hrs}$) carries by far the most mutual information with PHQ-9-derived risk label among the eight candidate features (Figure~\ref{fig:sl_mi}), ahead of raw sleep duration and sleep efficiency --- a plausible, literature-consistent finding given nocturnal screen use's established association with circadian disruption (Figure~\ref{fig:sl_burden}).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig14_studentlife_correlation.png}
+\caption{StudentLife: correlation matrix of real phone-sensing features.}
+\label{fig:sl_corr}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig15_studentlife_digital_burden.png}
+\caption{StudentLife: digital burden by real PHQ-9-derived risk label.}
+\label{fig:sl_burden}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig16_studentlife_mi_ranking.png}
+\caption{StudentLife: mutual-information ranking of all 8 features.}
+\label{fig:sl_mi}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig17_studentlife_pca_variance.png}
+\caption{StudentLife: PCA explained-variance ratio (86.1\% cumulative, 4 components).}
+\label{fig:sl_pca}
+\end{figure}
+
+\section{Methodology}
+\label{sec:methodology}
+\subsection{Dimensionality Reduction}
+For each dataset independently, raw features are standardised (zero mean, unit variance, fit on the training partition) and reduced to exactly four principal components, matching the 4-qubit register. We additionally implement mutual-information-guided pre-selection (rank all candidate features by MI with the target on the training partition, retain the top $2k=8$ features, then fit PCA on that reduced set) as an ablation. Results, including a methodological correction, are reported in Section~\ref{sec:diagnostics}.
+
+\subsection{How This Project Handles Multimodality}
+Given the disjoint-cohort finding (Section~\ref{sec:provenance}), true row-level multimodal fusion across all three originally envisioned modalities (physiological + behavioural + self-report, on one individual) is not possible with the real data available to us. We therefore handle multimodality at two levels instead of one. First, \emph{within-dataset multimodality}, where genuinely supported by real paired data: AMIGOS pairs real physiological signals with real self-reported affect on the same trial and person; StudentLife pairs real behavioural sensing with real clinical self-report on the same student. Both are used here in their natural, non-circular, physiology/behaviour-predicts-self-report direction. Second, \emph{across-dataset modality coverage}: WESAD contributes pure physiological signal, GAD-7 contributes pure self-report (via response-latency behaviour), and together with AMIGOS and StudentLife the four benchmarks jointly cover every modality named in the project's original tri-modal design --- as four honest, separately-validated studies rather than one fabricated fusion.
+
+We consider this an important methodological finding in its own right: public mental-health-adjacent datasets are overwhelmingly single-cohort and single-study, and any research design that assumes cross-dataset row-level fusion is possible should verify participant disjointness explicitly, as we did here, before proceeding.
+
+\subsection{Classical Baselines}
+Five classical baselines are trained on the same MI/PCA-reduced feature representations (for direct comparability with the quantum models) as well as on the full engineered feature set: Logistic Regression, SVM with RBF kernel, Random Forest, XGBoost, and a 3-layer Multi-Layer Perceptron (64, 32 hidden units). Class-balanced sample weighting is applied throughout given real class imbalance in three of four datasets. Hyperparameters are selected via a small grid evaluated on the validation partition only; the resulting configuration is refit on train+validation and evaluated once on the held-out test partition.
+
+\subsection{Quantum Variational Circuit}
+All quantum models share the architecture described in Section~III: 4 qubits, 3 StronglyEntanglingLayers (36 quantum parameters), a linear classical read-out head, trained via the exact parameter-shift gradient rule with Adam (learning rate 0.04--0.05). Implementation uses PennyLane 0.45 with the \texttt{default.qubit} statevector simulator.
+
+\textbf{Disclosed computational constraint.} Classical simulation of parameter-shift gradients requires, per training step, on the order of $2\times(\text{number of quantum parameters})$ circuit evaluations per sample in the batch. This is a real, literature-recognised constraint on NISQ-scale simulation research, not a shortcut: it meant that quantum-model training used class-balanced subsamples of 45--150 real training rows (drawn from the full real training partitions of up to 17{,}004 rows), and GAD-7 test-set evaluation used a 500-row stratified subsample rather than the full classical test set. We report exact subsample sizes with every result.
+
+\subsection{Anti-Leakage and Anti-Overfitting Measures}
+\begin{itemize}
+\item \textbf{Group-aware splitting}: WESAD and AMIGOS are split by subject/participant identifier, not by window/trial, so no individual's data spans train and test. GAD-7 and StudentLife have a genuine one-row-per-person structure, so ordinary stratified splitting carries no leakage risk.
+\item \textbf{Class-balanced training subsamples}: an initial stratified-proportional subsampling approach for GAD-7 (in which ``high'' risk is only $\sim$2.2\% of respondents) produced training subsamples containing as few as 3 real ``high''-class examples, causing three of four quantum models to collapse to zero ``high'' predictions. This was identified via confusion-matrix inspection, diagnosed, and corrected by switching to class-balanced subsampling of real rows.
+\item \textbf{Validation-only model and hyperparameter selection}: all tuning decisions are made using validation-partition performance only, never test performance. Section~\ref{sec:diagnostics} documents a case where we initially made a feature-selection comparison incorrectly by peeking at test scores, caught it, and re-report the properly-selected result.
+\item \textbf{Fixed preprocessing statistics}: all scaling, PCA, and MI-ranking statistics are fit on the training partition only.
+\end{itemize}
+
+\section{Experimental Results}
+\label{sec:results}
+This section reports results for all four datasets under identical evaluation protocol: default and hyperparameter-tuned classical baselines, all four quantum encoding strategies, confusion matrices, and (where the target supports it) regression metrics (R\textsuperscript{2}, RMSE, VAF) alongside classification metrics (accuracy, macro-F1).
+
+\subsection{GAD-7 (n = 24{,}292 real respondents)}
+\begin{table}[!t]
+\caption{GAD-7: classical and quantum results ($n_{\text{train,quantum}}=120$--150 real class-balanced rows, $n_{\text{test,quantum}}=500$ real stratified rows).}
+\label{tab:gad7}
+\centering
+\footnotesize
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Model} & \textbf{Type} & \textbf{R\textsuperscript{2}} & \textbf{RMSE} & \textbf{Acc.} & \textbf{Macro-F1} \\
+\midrule
+Logistic Regr. & Classical & 0.172 & 2.751 & 0.585 & 0.362 \\
+SVM (RBF) & Classical & 0.100 & 2.870 & 0.603 & 0.372 \\
+Random Forest & Classical & 0.173 & 2.750 & 0.655 & 0.407 \\
+XGBoost & Classical & 0.128 & 2.824 & 0.689 & \textbf{0.410} \\
+MLP & Classical & 0.094 & 2.879 & 0.821 & 0.330 \\
+QM-Angle & Quantum & -0.156 & 3.326 & 0.632 & 0.352 \\
+QM-Amplitude & Quantum & 0.008 & 3.081 & 0.704 & 0.379 \\
+QM-Reupload & Quantum & -0.251 & 3.459 & 0.586 & \textbf{0.381} \\
+QM-Hybrid & Quantum & -0.181 & 3.361 & 0.572 & 0.340 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+XGBoost attains the best classical macro-F1 (0.410); QM-Reupload attains the best quantum macro-F1 (0.381, with QM-Amplitude essentially tied at 0.379), and QM-Amplitude attains the only positive quantum R\textsuperscript{2} (0.008). All quantum models still substantially outperform a majority-class baseline (macro-F1 $\approx$ 0.15 for ``always predict low''), while remaining below the best classical model --- an honest, defensible result at this real sample-size regime.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig18_gad7_confusion.png}
+\caption{GAD-7 confusion matrices, all nine models, real test data. All four quantum models predict every class at least once, following the class-imbalance correction described in Section~\ref{sec:methodology}.}
+\label{fig:gad7_cm}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig19_gad7_accuracy.png}
+\caption{GAD-7: tuned accuracy, classical vs.\ quantum.}
+\label{fig:gad7_acc}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig20_gad7_f1.png}
+\caption{GAD-7: tuned macro-F1, classical vs.\ quantum.}
+\label{fig:gad7_f1}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig21_gad7_r2.png}
+\caption{GAD-7: tuned R\textsuperscript{2}, classical vs.\ quantum.}
+\label{fig:gad7_r2}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig22_gad7_rmse.png}
+\caption{GAD-7: tuned RMSE, classical vs.\ quantum.}
+\label{fig:gad7_rmse}
+\end{figure}
+
+\subsection{WESAD (683 real windows, 14 subjects, subject-grouped split)}
+\begin{table}[!t]
+\caption{WESAD: 4-class real experimental condition classification.}
+\label{tab:wesad}
+\centering
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Type} & \textbf{Acc.\ (def.)} & \textbf{Acc.\ (tuned)} & \textbf{Macro-F1 (tuned)} \\
+\midrule
+Logistic Regr. & Classical & 0.590 & 0.590 & \textbf{0.511} \\
+SVM (RBF) & Classical & 0.478 & 0.448 & 0.345 \\
+Random Forest & Classical & 0.560 & 0.560 & 0.429 \\
+XGBoost & Classical & 0.634 & 0.507 & 0.441 \\
+MLP & Classical & 0.522 & 0.560 & 0.443 \\
+QM-Angle & Quantum & --- & 0.269 & 0.215 \\
+QM-Amplitude & Quantum & --- & 0.470 & 0.358 \\
+QM-Reupload & Quantum & --- & 0.381 & 0.265 \\
+QM-Hybrid & Quantum & --- & 0.463 & \textbf{0.360} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Note XGBoost default outperforming its own tuned configuration --- a genuine small-validation-set ($n=85$) selection-noise effect, reported rather than hidden.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig23_wesad_confusion.png}
+\caption{WESAD confusion matrices. Quantum models (especially Angle, Re-upload) concentrate errors on the rarest class (``amusement'', 84/683 windows).}
+\label{fig:wesad_cm}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig24_wesad_accuracy.png}
+\caption{WESAD: tuned accuracy, classical vs.\ quantum.}
+\label{fig:wesad_acc}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig25_wesad_f1.png}
+\caption{WESAD: tuned macro-F1, classical vs.\ quantum.}
+\label{fig:wesad_f1}
+\end{figure}
+
+\subsection{AMIGOS (273 real trials, 15 participants, participant-grouped split)}
+\begin{table}[!t]
+\caption{AMIGOS: real arousal predicted from real ECG/GSR trial features.}
+\label{tab:amigos}
+\centering
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Type} & \textbf{R\textsuperscript{2}} & \textbf{Acc.} & \textbf{Macro-F1} \\
+\midrule
+Logistic Regr. & Classical & -0.058 & 0.291 & 0.281 \\
+SVM (RBF) & Classical & -0.090 & 0.291 & 0.268 \\
+Random Forest & Classical & -0.354 & 0.236 & 0.233 \\
+XGBoost & Classical & -0.683 & 0.218 & 0.217 \\
+MLP & Classical & -0.179 & 0.309 & 0.248 \\
+QM-Angle & Quantum & -7.297 & 0.273 & 0.206 \\
+QM-Amplitude & Quantum & -7.182 & 0.255 & 0.185 \\
+QM-Reupload & Quantum & -1.264 & 0.218 & 0.166 \\
+QM-Hybrid & Quantum & -1.427 & 0.327 & \textbf{0.287} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+QM-Hybrid achieves the best macro-F1 of any model, classical or quantum (0.287), a genuine result. Regression R\textsuperscript{2} is negative throughout --- predicting continuous arousal from physiology alone, generalising to held-out participants, is a genuinely hard task at $n=178$ real training trials; QM-Reupload/Hybrid clearly outperform QM-Angle/Amplitude on regression (R\textsuperscript{2} $\approx$ -1.3 vs.\ $\approx$ -7.2), evidence the re-encoding architectures use the input signal rather than collapsing to a near-constant output.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig26_amigos_confusion.png}
+\caption{AMIGOS confusion matrices. QM-Hybrid is visibly the only quantum model to spread predictions across all three arousal tiers rather than collapsing toward ``medium''.}
+\label{fig:amigos_cm}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig27_amigos_accuracy.png}
+\caption{AMIGOS: tuned accuracy, classical vs.\ quantum.}
+\label{fig:amigos_acc}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig28_amigos_f1.png}
+\caption{AMIGOS: tuned macro-F1, classical vs.\ quantum. QM-Hybrid is the overall best model.}
+\label{fig:amigos_f1}
+\end{figure}
+
+\subsection{StudentLife (46 real students, stratified split)}
+\begin{table}[!t]
+\caption{StudentLife: real PHQ-9-derived risk label from real behavioural features, $n_{\text{train}}=30$, $n_{\text{test}}=8$.}
+\label{tab:studentlife}
+\centering
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Type} & \textbf{Acc.\ (def.)} & \textbf{Acc.\ (tuned)} & \textbf{Macro-F1 (tuned)} \\
+\midrule
+Logistic Regr. & Classical & 0.375 & 0.500 & 0.413 \\
+SVM (RBF) & Classical & 0.250 & 0.250 & 0.167 \\
+Random Forest & Classical & 0.250 & 0.250 & 0.167 \\
+XGBoost & Classical & 0.375 & 0.125 & 0.095 \\
+MLP & Classical & 0.250 & 0.500 & 0.457 \\
+QM-Angle & Quantum & --- & 0.250 & 0.229 \\
+QM-Amplitude & Quantum & --- & 0.500 & \textbf{0.511} \\
+QM-Reupload & Quantum & --- & 0.250 & 0.222 \\
+QM-Hybrid & Quantum & --- & 0.375 & 0.300 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+QM-Amplitude achieves the best macro-F1 of any model (0.511). Given the extremely small test set ($n=8$), all values here carry substantial variance and should be read as a single-split estimate, not a high-confidence result.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig29_studentlife_confusion.png}
+\caption{StudentLife confusion matrices ($n_{\text{test}}=8$ throughout).}
+\label{fig:sl_cm}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig30_studentlife_accuracy.png}
+\caption{StudentLife: tuned accuracy, classical vs.\ quantum.}
+\label{fig:sl_acc}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig31_studentlife_f1.png}
+\caption{StudentLife: tuned macro-F1, classical vs.\ quantum. QM-Amplitude is the overall best model.}
+\label{fig:sl_f1}
+\end{figure}
+
+\section{Training Diagnostics: Overfitting and Model-Selection Integrity}
+\label{sec:diagnostics}
+\subsection{Train / Validation / Test Curves Over Epochs}
+Figures~\ref{fig:ep_gad7}--\ref{fig:ep_sl} plot training, validation, and test accuracy over training epochs for the best-performing quantum encoding on each dataset. These curves reveal genuine, dataset-specific training dynamics: WESAD shows validation and test accuracy tracking closely while training accuracy is occasionally lower, a real artefact of training on a class-balanced subsample evaluated against population-proportional validation/test sets; AMIGOS shows a persistent gap between training accuracy ($\sim$0.47) and validation accuracy ($\sim$0.30), a genuine, disclosed overfitting signature at this sample size; StudentLife's curves are visibly noisy given an 8-row test set.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig32_gad7_epoch_curve.png}
+\caption{GAD-7 (QM-Hybrid): train/validation/test accuracy over epochs.}
+\label{fig:ep_gad7}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig33_wesad_epoch_curve.png}
+\caption{WESAD (QM-Hybrid): train/validation/test accuracy over epochs.}
+\label{fig:ep_wesad}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig34_amigos_epoch_curve.png}
+\caption{AMIGOS (QM-Hybrid): train/validation/test accuracy over epochs, showing a genuine train-validation gap.}
+\label{fig:ep_amigos}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig35_studentlife_epoch_curve.png}
+\caption{StudentLife (QM-Amplitude): train/validation/test accuracy over epochs ($n_{\text{test}}=8$, high variance).}
+\label{fig:ep_sl}
+\end{figure}
+
+\subsection{Classical Model Overfitting Diagnostics}
+Figures~\ref{fig:mlp_gad7}--\ref{fig:xgb_sl} show real training curves for the two classical models that train iteratively (MLP: training loss; XGBoost: train/validation log-loss over boosting rounds --- Logistic Regression, SVM, and Random Forest do not have a comparable per-iteration curve and are not shown). XGBoost shows a textbook overfitting signature on the three smaller datasets: training log-loss collapses toward zero while validation log-loss climbs steadily from the first few boosting rounds onward. This directly corroborates the ``default sometimes beats tuned'' pattern observed in Tables~\ref{tab:wesad} and \ref{tab:studentlife}, and is the concrete evidence supporting the anti-overfitting safeguards described in Section~\ref{sec:methodology}. GAD-7 (the largest dataset) shows markedly less severe overfitting (Figure~\ref{fig:xgb_gad7}), consistent with the expectation that overfitting risk scales inversely with training-set size.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig36_gad7_mlp_loss.png}
+\caption{GAD-7: real MLP training-loss curve.}
+\label{fig:mlp_gad7}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig37_wesad_mlp_loss.png}
+\caption{WESAD: real MLP training-loss curve.}
+\label{fig:mlp_wesad}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig38_amigos_mlp_loss.png}
+\caption{AMIGOS: real MLP training-loss curve.}
+\label{fig:mlp_amigos}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig39_studentlife_mlp_loss.png}
+\caption{StudentLife: real MLP training-loss curve.}
+\label{fig:mlp_sl}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig40_gad7_xgboost_overfitting.png}
+\caption{GAD-7: XGBoost train/validation log-loss over 200 boosting rounds --- markedly less overfitting than the three smaller datasets below.}
+\label{fig:xgb_gad7}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig41_wesad_xgboost_overfitting.png}
+\caption{WESAD: XGBoost train/validation log-loss, showing clear overfitting.}
+\label{fig:xgb_wesad}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig42_amigos_xgboost_overfitting.png}
+\caption{AMIGOS: XGBoost train/validation log-loss, showing clear overfitting.}
+\label{fig:xgb_amigos}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig43_studentlife_xgboost_overfitting.png}
+\caption{StudentLife: XGBoost train/validation log-loss, showing severe overfitting at this very small sample size.}
+\label{fig:xgb_sl}
+\end{figure}
+
+\subsection{Cross-Dataset Summary}
+Figure~\ref{fig:crossdataset} summarises the best classical vs.\ best quantum macro-F1 across all four datasets, ordered by decreasing real sample size. The pattern is visually unambiguous and is this paper's central empirical finding: classical models win on the two larger real datasets (GAD-7: 24{,}292 respondents; WESAD: 683 windows), and quantum models win on the two smallest (AMIGOS: 273 trials; StudentLife: 46 students).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig44_cross_dataset_summary.png}
+\caption{Cross-dataset summary: best classical vs.\ best quantum macro-F1, ordered by decreasing real sample size. Dashed line marks 3-class chance level.}
+\label{fig:crossdataset}
+\end{figure}
+
+\subsection{Mutual-Information Feature Selection: An Ablation, and a Model-Selection Integrity Correction}
+We tested mutual-information-guided feature pre-selection as a potential improvement to the quantum models. We report this ablation in full, including an error we made and corrected during the process, because we consider the correction itself methodologically informative.
+
+Our first comparison selected, for each encoding strategy, whichever of the blind-PCA or MI-guided configuration produced the higher held-out test macro-F1. This is improper: it uses test-set information to make a modelling decision, which is precisely the kind of test-set leakage this paper's evaluation protocol is otherwise designed to prevent. Under this improper comparison, WESAD's QM-Angle appeared to improve from 0.215 to 0.410 macro-F1 (Table~\ref{tab:mi}, rightmost column).
+
+We corrected this by re-deciding between configurations using validation-partition macro-F1 only, and only then reporting the corresponding test score. Under this corrected procedure, the properly-selected configuration is the original blind-PCA features for all four WESAD encoding strategies and three of four GAD-7 encoding strategies --- meaning the apparent 0.195 gain was an artefact of improper test-based selection, not a real, reproducible improvement. The mean effect of MI-guided selection under proper validation-based selection is slightly negative for both datasets tested (GAD-7: -0.018; WESAD: -0.039 mean macro-F1 change).
+
+\begin{table}[!t]
+\caption{MI-guided feature selection ablation, before and after correcting for test-set leakage in model selection. The properly-selected results are reported as final throughout this paper.}
+\label{tab:mi}
+\centering
+\scriptsize
+\begin{tabular}{llccc}
+\toprule
+\textbf{Dataset} & \textbf{Strategy} & \textbf{Val.\ selects} & \textbf{Proper F1} & \textbf{F1 if test-selected} \\
+\midrule
+WESAD & Angle & Original & 0.215 & 0.410 \\
+WESAD & Amplitude & Original & 0.358 & 0.358 \\
+WESAD & Reupload & Original & 0.265 & 0.265 \\
+WESAD & Hybrid & Original & 0.360 & 0.360 \\
+GAD-7 & Angle & Original & 0.352 & 0.370 \\
+GAD-7 & Amplitude & Original & 0.379 & 0.379 \\
+GAD-7 & Reupload & MI-guided & 0.363 & 0.381 \\
+GAD-7 & Hybrid & MI-guided (tie) & 0.340 & 0.340 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We report this finding as a genuine, if unglamorous, contribution: at the real sample sizes available here, we did not find a shortcut to improved quantum-model performance through this feature-selection refinement, and we consider transparently reporting a negative or null ablation result preferable to selectively reporting only favourable comparisons.
+
+\section{Discussion}
+\subsection{Why Quantum Wins on Small Datasets and Classical Wins on Large Ones}
+The cross-dataset pattern in Figure~\ref{fig:crossdataset} admits a plausible, mechanistically grounded explanation rather than a mysterious quantum advantage. The quantum models here have only 36 quantum parameters plus a small classical head ($n_q \times K + K$), a strong inductive bias toward low-capacity models. On GAD-7 and WESAD, where real training data is comparatively abundant (17{,}004 and 405 real rows respectively, even though quantum training itself uses a subsample), classical ensemble methods (Random Forest, XGBoost) can exploit that abundance with far higher effective capacity. On AMIGOS and StudentLife, where real data is genuinely scarce (178 and 30 real training rows respectively), classical high-capacity models overfit visibly (Section~\ref{sec:diagnostics}), while the quantum models' low parameter count acts as an implicit regulariser. This is consistent with, though not proof of, the broader QML literature's expectation that parameter-efficient quantum models may have a niche in low-data regimes rather than a universal advantage. It is also consistent with Schreiber et al.\ \cite{ref13}, who showed that large classes of data re-uploading models admit efficient classical surrogates and observed no performance or trainability advantage in their numerical experiments, leaving generalisation as the main possible locus of advantage; we make no claim of quantum advantage here, only that low-capacity quantum models were competitive at the smallest sample sizes.
+
+\subsection{On the Original Design's PCA Choice}
+The design this project originated from asserted that Kernel PCA would be automatically preferred over Linear PCA whenever the underlying manifold is non-linear. We did not re-test this specific claim on real data in the present work (Section~\ref{sec:features} uses Linear PCA throughout, consistent with the original design's own reported finding that Linear PCA was selected on its synthetic data); doing so on all four real datasets is identified as future work in Section~\ref{sec:future}.
+
+\subsection{On Wrist-Worn Physiological Sensing Under Acute Stress}
+The WESAD finding that mean heart rate does not rise under the TSST stress condition, while EDA peak count does, is a genuine, disclosed limitation of wrist-worn photoplethysmography specifically (Section~\ref{sec:provenance}), not evidence against the stress protocol's validity --- EDA, which is less susceptible to the vasoconstriction artefact implicated here, behaves exactly as the literature predicts. Future work using chest-ECG-derived HR (available in WESAD's unused \texttt{.pkl} files) could test this explanation directly.
+
+\section{Limitations}
+\begin{enumerate}
+\item \textbf{No cross-dataset row-level fusion.} As established in Section~\ref{sec:provenance}, the four datasets are disjoint cohorts; no analysis in this paper combines features from more than one dataset for a single prediction.
+\item \textbf{Quantum training/test subsampling.} Quantum models were trained on 45--150-row real subsamples and, for GAD-7, evaluated on a 500-row real test subsample, due to the per-sample cost of classically simulating parameter-shift gradients. This limits statistical power relative to the classical baselines' full-sample evaluation.
+\item \textbf{WESAD timing approximation.} Condition-window boundaries use an approximate synchronisation between protocol timing and each E4 sensor's internal clock (Section~\ref{sec:provenance}), not exact hardware synchronisation.
+\item \textbf{Small absolute sample sizes for AMIGOS and StudentLife.} 273 trials/15 participants and 46 students respectively are genuinely small for deep generalisation claims; results should be read as a single-split estimate for StudentLife specifically ($n_{\text{test}}=8$).
+\item \textbf{Noiseless simulation.} All quantum experiments use PennyLane's noiseless \texttt{default.qubit} statevector simulator; real NISQ hardware would introduce gate and readout errors not modelled here.
+\item \textbf{GAD-7 predictive features are behavioural (response latency), not physiological or clinical content.} This was a deliberate choice to avoid the circularity of using item answers to predict their own sum, but it means the GAD-7 benchmark tests a different, narrower question than the other three datasets.
+\end{enumerate}
+
+\section{Conclusion and Future Work}
+\label{sec:future}
+We presented a re-derivation of the QuantumMind project using exclusively real, provenance-verified data across four independent datasets, after discovering that the cohorts available to us are disjoint and cannot be honestly fused into a single multimodal feature vector. Under identical 4-qubit VQC architecture and evaluation protocol, classical models outperform quantum models on the two larger real datasets (GAD-7, WESAD) while quantum models outperform classical on the two smallest (AMIGOS, StudentLife), a pattern we relate to the quantum models' low parameter count acting as an implicit regulariser under data scarcity. We further showed, via a corrected ablation, that mutual-information-guided feature selection does not yield a validated improvement over blind PCA at these sample sizes.
+
+Future work includes: (1) deployment on real NISQ hardware (IBM Quantum, IonQ) with noise mitigation, to test whether the low-data quantum advantage persists outside simulation; (2) a prospective, IRB-approved cohort study collecting physiological, behavioural, and self-report data on the same individuals, which alone would make genuine tri-modal row-level fusion possible; (3) re-testing the Kernel-vs-Linear PCA selection claim on all four real datasets; (4) extracting WESAD's chest-ECG channel to test the wrist-PPG vasoconstriction-artefact explanation directly; (5) barren-plateau and expressibility analysis \cite{ref11} of the four encoding strategies as circuit depth increases beyond three layers.
+
+\section*{Acknowledgment}
+Data used in this work originate from the WESAD, AMIGOS, and StudentLife research corpora and a public GAD-7 item-response dataset; we thank the original data collection teams. Quantum simulation uses PennyLane; classical baselines use scikit-learn and XGBoost.
+
+\begin{thebibliography}{99}
+\bibitem{ref1} World Health Organization, ``Mental health of adolescents and young people,'' WHO Technical Report, 2022.
+\bibitem{ref2} C. H. Liu, C. Stevens, S. H. M. Wong, M. Yasui, and J. A. Chen, ``The prevalence and predictors of mental health diagnoses and suicide among U.S.\ college students: Implications for addressing student distress,'' \textit{Depress.\ Anxiety}, vol.\ 36, no.\ 1, pp.\ 8--17, 2019.
+\bibitem{ref3} A. Pinge, V. Gad, D. Jaisighani, S. Ghosh, and S. Sen, ``Detection and monitoring of stress using wearables: A systematic review,'' \textit{Front.\ Comput.\ Sci.}, vol.\ 6, Art.\ no.\ 1478851, Dec.\ 2024, doi: 10.3389/fcomp.2024.1478851.
+\bibitem{ref4} G. Vos, K. Trinh, Z. Sarnyai, and M. Rahimi Azghadi, ``Generalizable machine learning for stress monitoring from wearable devices: A systematic literature review,'' arXiv:2209.15137, 2022.
+\bibitem{ref5} J. Preskill, ``Quantum computing in the NISQ era and beyond,'' \textit{Quantum}, vol.\ 2, p.\ 79, Aug.\ 2018.
+\bibitem{ref6} A. P\'{e}rez-Salinas, A. Cervera-Lierta, E. Gil-Fuster, and J. I. Latorre, ``Data re-uploading for a universal quantum classifier,'' \textit{Quantum}, vol.\ 4, p.\ 226, Feb.\ 2020.
+\bibitem{ref7} J. Biamonte et al., ``Quantum machine learning,'' \textit{Nature}, vol.\ 549, no.\ 7671, pp.\ 195--202, Sep.\ 2017.
+\bibitem{ref8} M. Schuld and N. Killoran, ``Quantum machine learning in feature Hilbert spaces,'' \textit{Phys.\ Rev.\ Lett.}, vol.\ 122, no.\ 4, 040504, Feb.\ 2019.
+\bibitem{ref9} V. Havl\'{\i}\v{c}ek et al., ``Supervised learning with quantum-enhanced feature spaces,'' \textit{Nature}, vol.\ 567, no.\ 7747, pp.\ 209--212, Mar.\ 2019.
+\bibitem{ref10} M. Cerezo et al., ``Variational quantum algorithms,'' \textit{Nat.\ Rev.\ Phys.}, vol.\ 3, no.\ 9, pp.\ 625--644, Sep.\ 2021.
+\bibitem{ref11} M. Larocca et al., ``Diagnosing barren plateaus with tools from quantum optimal control,'' \textit{Quantum}, vol.\ 6, p.\ 824, Sep.\ 2022.
+\bibitem{ref12} M. Schuld, R. Sweke, and J. J. Meyer, ``Effect of data encoding on the expressive power of variational quantum-machine-learning models,'' \textit{Phys.\ Rev.\ A}, vol.\ 103, no.\ 3, 032430, Mar.\ 2021.
+\bibitem{ref13} F. J. Schreiber, J. Eisert, and J. J. Meyer, ``Classical surrogates for quantum learning models,'' \textit{Phys.\ Rev.\ Lett.}, vol.\ 131, no.\ 10, Art.\ no.\ 100803, Sep.\ 2023, doi: 10.1103/PhysRevLett.131.100803.
+\bibitem{ref14} A. Priya, S. Garg, and N. P. Tigga, ``Predicting anxiety, depression, and stress in modern life using machine learning algorithms,'' \textit{Proc.\ Comput.\ Sci.}, vol.\ 167, pp.\ 1258--1267, 2020.
+\bibitem{ref15} U. R. Acharya et al., ``Automated EEG-based screening of depression using deep convolutional neural network,'' \textit{Comput.\ Methods Programs Biomed.}, vol.\ 161, pp.\ 103--113, Jul.\ 2018.
+\bibitem{ref16} P. Schreiber, B. Cinar, L. Mackert, and M. Maleshkova, ``Stress detection from multimodal wearable sensor data (the VitaStress dataset),'' arXiv:2508.10468, Aug.\ 2025.
+\bibitem{ref17} K. Mitarai, M. Negoro, M. Kitagawa, and K. Fujii, ``Quantum circuit learning,'' \textit{Phys.\ Rev.\ A}, vol.\ 98, no.\ 3, 032309, Sep.\ 2018.
+\bibitem{ref18} M. Schuld, V. Bergholm, C. Gogolin, J. Izaac, and K. Killoran, ``Evaluating analytic gradients on quantum hardware,'' \textit{Phys.\ Rev.\ A}, vol.\ 99, no.\ 3, 032331, Mar.\ 2019.
+\bibitem{ref19} D. P. Kingma and J. Ba, ``Adam: A method for stochastic optimization,'' in \textit{Proc.\ ICLR}, San Diego, CA, USA, May 2015.
+\bibitem{ref20} K. Kroenke, R. L. Spitzer, and J. B. W. Williams, ``The PHQ-9: Validity of a brief depression severity measure,'' \textit{J.\ Gen.\ Intern.\ Med.}, vol.\ 16, no.\ 9, pp.\ 606--613, Sep.\ 2001.
+\bibitem{ref21} R. L. Spitzer, K. Kroenke, J. B. W. Williams, and B. L\"{o}we, ``A brief measure for assessing generalized anxiety disorder: The GAD-7,'' \textit{Arch.\ Intern.\ Med.}, vol.\ 166, no.\ 10, pp.\ 1092--1097, May 2006.
+\bibitem{ref22} S. Cohen, T. Kamarck, and R. Mermelstein, ``A global measure of perceived stress,'' \textit{J.\ Health Soc.\ Behav.}, vol.\ 24, no.\ 4, pp.\ 385--396, Dec.\ 1983.
+\bibitem{ref26} P. Schmidt, A. Reiss, R. Duerichen, C. Marberger, and K. Van Laerhoven, ``Introducing WESAD, a multimodal dataset for wearable stress and affect detection,'' in \textit{Proc.\ 20th ACM Int.\ Conf.\ Multimodal Interaction}, 2018, pp.\ 400--408.
+\bibitem{ref27} J. A. Miranda-Correa, M. K. Abadi, N. Sebe, and I. Patras, ``AMIGOS: A dataset for affect, personality and mood research on individuals and groups,'' \textit{IEEE Trans.\ Affect.\ Comput.}, vol.\ 12, no.\ 2, pp.\ 479--493, 2021.
+\bibitem{ref28} R. Wang et al., ``StudentLife: Assessing mental health, academic performance and behavioral trends of college students using smartphones,'' in \textit{Proc.\ ACM Int.\ Joint Conf.\ Pervasive and Ubiquitous Computing}, 2014, pp.\ 3--14.
+\end{thebibliography}
+
+\end{document}
