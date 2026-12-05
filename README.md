@@ -1,129 +1,167 @@
-# QuantumMind — Cross-Dataset Benchmark of Classical vs. Hardware-Efficient Quantum ML for Mental-Wellness Indicators
+# Logo Processor
 
-A reproducible benchmark that trains the **same model family** — five classical baselines and a **4-qubit variational quantum circuit (VQC)**
-under four encoding strategies — on **four independent, entirely real datasets**. No synthetic data is used anywhere.
+A backend service that accepts a logo image, runs three computer vision transformations (silhouette, edge/border, grayscale) using OpenCV/Pillow/NumPy, and automatically emails all three output files as attachments.
 
-> **Why four separate benchmarks instead of one fused dataset?** Provenance checks showed WESAD, AMIGOS, StudentLife and the GAD-7 survey
-> are *disjoint cohorts* — no person appears in more than one. Fusing them row-by-row would pair unrelated people, i.e. fabricate data. See
-> [`docs/DATA_CARD.md`](docs/DATA_CARD.md) and paper §IV.
+---
 
-## Headline results (best model per family, macro-F1, held-out test)
+## Setup
 
-| Dataset | Real N | Predicts | Best classical | Best quantum |
-|---|---|---|---|---|
-| GAD-7 survey | 24,292 respondents | risk tier from response *latency* | **XGBoost 0.410** | QM-Reupload 0.381 |
-| WESAD | 683 windows / 14 subjects | stress / baseline / amusement / meditation | **Logistic Reg. 0.511** | QM-Hybrid 0.360 |
-| AMIGOS | 273 trials / 15 participants | arousal tercile from ECG+GSR | Logistic Reg. 0.281 | **QM-Hybrid 0.287** |
-| StudentLife | 46 students | PHQ-9 risk tier from phone behaviour | MLP 0.457 | **QM-Amplitude 0.511** |
-
-Classical wins on the two larger sets; quantum wins on the two smallest. This is a statement about *low-capacity models under data scarcity*,
-**not** a claim of quantum advantage (all quantum results are noiseless simulation; StudentLife's test set has only 8 rows).
-See the paper (`paper/paper.pdf`) for full tables, confusion matrices, training curves and limitations.
-
-## System architecture
-
-```mermaid
-flowchart TD
-
-    subgraph SRC["Raw Sources - Not Redistributed"]
-        W["WESAD: E4 wrist CSVs and protocol timing"]
-        A["AMIGOS: Preprocessed MAT files, 20 trials/person"]
-        S["StudentLife: Phone sensing and PHQ-9/PSS"]
-        G["GAD-7: Survey items and response times"]
-    end
-
-    W --> FW["extract_wesad.py: 60-second windows - HR, HRV, EDA, TEMP, ACC"]
-    A --> FA["extract_amigos.py: Per-trial ECG/GSR and SAM ratings"]
-    S --> FS["Behaviour summaries and PHQ-9 labels"]
-    G --> FG["Latency features only - Answers excluded to avoid circularity"]
-
-    FW --> DP[("data/processed/*.csv - Real rows only")]
-    FA --> DP
-    FS --> DP
-    FG --> DP
-
-    DP --> SP["data_splits.py: Subject-based splitting for WESAD/AMIGOS; stratified splitting for GAD-7/StudentLife"]
-
-    SP --> PRE["mi_pca_reduce.py: Standardisation and PCA(4); fit on TRAIN only; angles in 0 to pi"]
-    SP --> CL["train_classical.py: LogReg, SVM, RF, XGB, MLP; tune on VAL, refit train+val, test once"]
-
-    PRE --> Q["vqc.py: 4-qubit Variational Quantum Circuit"]
-
-    subgraph VQC["Quantum Circuit: 4 Qubits, 3 Layers, 36 Parameters"]
-        E["Encoding: Angle, Amplitude, Re-upload, Hybrid"]
-        L["3 Rot Layers with CNOT-Ring Entanglement"]
-        M["Pauli-Z Measurements on 4 Qubits"]
-        H["Linear Head: Class Probabilities or Regression Score"]
-
-        E --> L
-        L --> M
-        M --> H
-    end
-
-    Q --> E
-
-    CL --> R[("Results: Tables, Predictions and Training Histories")]
-    H --> R
-
-    R --> V["Visualisation and Research Paper: Figures and Performance Comparisons"]
-```
-
-![encoding pipeline](docs/architecture_encoding_pipeline.png)
-
-### Quantum model details
-| Item | Value |
-|---|---|
-| Qubits / layers | 4 / 3 (Rot gates + CNOT ring) → 36 quantum parameters; classical head `4·K + K` |
-| Encodings | **angle** (RY per qubit) · **amplitude** (4 features → 2-qubit amplitudes) · **re-upload** (angle block before every layer) · **hybrid** (amplitude on qubits 0-1, angle on 2-3) |
-| Gradients / optimiser | exact parameter-shift rule, Adam (lr 0.04 clf / 0.05 reg) |
-| Loss | class-balanced cross-entropy (clf) · MSE on scaled target (reg) |
-| Model selection | best **validation** score checkpoint — never test |
-| Simulator | PennyLane `default.qubit` (noiseless) |
-
-### Leakage / overfitting safeguards
-* WESAD & AMIGOS are split **by subject/participant**; scalers, MI ranking, PCA and AMIGOS tercile edges are fit on **train only**.
-* GAD-7 item answers are **not** used as features (score = sum of answers → circular); only response latencies.
-* Hyper-parameters chosen on validation; report both default and tuned metrics.
-* Quantum training uses a **class-balanced subsample of real rows** (parameter-shift simulation is costly). A proportional subsample left only ~3 real "high" cases on GAD-7 and made 3 of 4 models never predict that class — fixed, and disclosed in the paper.
-* An early MI-vs-blind-PCA comparison picked configs by *test* score (leakage); it was redone with validation-only selection (paper Table VI): MI selection gave **no validated gain**, so blind PCA is the headline configuration (`--no_mi`).
-
-## Repository layout
-```
-data/processed/      derived feature tables (real rows)         data/raw_info/  where to get raw data + licences
-src/feature_engineering/  extract_wesad.py · extract_amigos.py · mi_pca_reduce.py
-src/utils/           data_splits.py (leak-safe splits)
-src/classical_models/ train_classical.py · train_classical_regression.py
-src/quantum_models/  vqc.py  (classification + regression, 4 encodings)
-results/             per-dataset result tables, confusion/epoch figures, Excel tables
-paper/               paper.tex · paper.pdf · references.bib · figs/ (fig01-fig44)
-docs/                DATA_CARD.md · architecture image        scripts/  run_all.sh · push_to_github.sh
-```
-
-## Quick start
 ```bash
-pip install -r requirements.txt
-bash scripts/run_all.sh            # splits -> PCA -> classical -> 4 quantum encodings, all 4 datasets (quantum is slow on CPU)
-# or one dataset:
-export PYTHONPATH=.
-python -m src.utils.data_splits --dataset studentlife --out_dir data/splits
-python -m src.feature_engineering.mi_pca_reduce --prefix studentlife --splits_dir data/splits --target_file studentlife_yc_train.csv --no_mi
-python -m src.classical_models.train_classical --dataset studentlife --classes low medium high --out_dir results/StudentLife
-python -m src.quantum_models.vqc --task clf --dataset studentlife --strategy amplitude --classes low medium high --n_train 42 --epochs 10 --out_dir results/StudentLife
+# 1. Clone / navigate to the project directory
+cd logo-processor
+
+# 2. Copy the environment variable template and fill in your values
+cp .env.example .env
+
+# 3. Install Python dependencies
+pip install -r backend/requirements.txt
 ```
 
-## Reproducibility notes (honest)
-* The numbers in `results/` and the paper come from the original experiment session. `src/` is a **consolidated re-implementation** of that code.
-  I re-ran: all five classical StudentLife baselines (match the paper except Random Forest tuned F1 0.111 vs 0.167 — an 8-row test set and a
-  scikit-learn 1.8→1.9 difference), the StudentLife **QM-Amplitude** quantum run (reproduces val-F1 peak 0.739 and test F1 0.511 exactly), and all five
-  AMIGOS classical regressors (match to ≤0.002). **The other quantum runs were not re-executed end-to-end**, so expect small run-to-run differences.
-* Quantum runs use fixed seeds but a head-of-split cap on val/test rows (`--n_val 300 --n_test 500`); for GAD-7 the paper's quantum test set was a 500-row *stratified* subsample, so GAD-7 quantum numbers regenerated with this script will differ slightly.
-* Circuit/figure tooling: `python scripts/verify_circuit_math.py` numerically checks every closed-form statement in the paper's circuit-design section against `src/quantum_models/vqc.py`; `python scripts/make_circuit_figures.py` regenerates the architecture and circuit figures in `paper/figs/`. See `docs/PRE_SUBMISSION_AUDIT.md` for open items.
-* StudentLife (n_test = 8) and AMIGOS (n_test = 55) are single-split estimates with high variance.
-* WESAD windows use approximate protocol/clock alignment (no hardware sync) — see paper §IV-B.
+---
 
-## Citation & references
-See `paper/references.bib`. Reference entries marked "not independently verified" in that file should be checked before submission.
-Dataset papers: Schmidt et al. (WESAD, ICMI 2018) · Miranda-Correa et al. (AMIGOS, IEEE TAC 2021) · Wang et al. (StudentLife, UbiComp 2014).
+## Environment Variables
 
-## Licence
-Code: MIT (`LICENSE`). Data: governed by the original dataset terms (`data/raw_info/README.md`).
+Edit `.env` (never commit it — it's in `.gitignore`):
+
+| Variable           | Description                                    | Example                     |
+|--------------------|------------------------------------------------|-----------------------------|
+| `RECIPIENT_EMAIL`  | Email address to receive the processed images  | `you@example.com`           |
+| `SENDER_EMAIL`     | Gmail address used to send the email           | `sender@gmail.com`          |
+| `SENDER_PASSWORD`  | Gmail App Password (not your login password)   | `abcd efgh ijkl mnop`       |
+| `SMTP_HOST`        | SMTP server hostname (default: smtp.gmail.com) | `smtp.gmail.com`            |
+| `SMTP_PORT`        | SMTP port (default: 587)                       | `587`                       |
+
+> **Gmail users:** Enable 2-Factor Authentication on your Google account, then generate an **App Password** at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords). Use that 16-character password as `SENDER_PASSWORD`.
+
+---
+
+## Running the App
+
+```bash
+cd backend
+uvicorn main:app --reload --port 8000
+```
+
+Then open your browser at:
+
+- **Frontend UI:** [http://localhost:8000/static/index.html](http://localhost:8000/static/index.html)  
+  (or [http://localhost:8000](http://localhost:8000) — auto-redirects)
+- **Interactive API Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
+
+---
+
+## Dependencies
+
+```
+fastapi              # Async web framework
+uvicorn[standard]    # ASGI server
+python-multipart     # Multipart form/file upload support
+opencv-python-headless  # Computer vision (no GUI dependency)
+Pillow               # Image I/O support
+numpy                # Array operations
+python-dotenv        # .env file loading
+```
+
+All from `backend/requirements.txt`. Install with:
+
+```bash
+pip install -r backend/requirements.txt
+```
+
+---
+
+## API Reference
+
+### `POST /process`
+
+Upload a logo image for processing.
+
+**Request:** `multipart/form-data` with a single field `file` (PNG or JPEG, ≤ 5 MB).
+
+**Response (success — HTTP 200):**
+
+```json
+{
+  "silhouette":   "generated",
+  "border":       "generated",
+  "grayscale":    "generated",
+  "email_status": "sent",
+  "job_id":       "550e8400-e29b-41d4-a716-446655440000"
+}
+```
+
+**Response (error — HTTP 400):**
+
+```json
+{ "detail": "Unsupported file type: 'image/gif'. Only PNG and JPEG images are accepted." }
+```
+
+---
+
+### `GET /outputs/{job_id}/{filename}`
+
+Serve a processed output image.
+
+- `filename` must be one of: `silhouette.png`, `border.png`, `grayscale.png`
+- Returns the PNG image as `image/png`
+- HTTP 404 if the job or file does not exist
+
+---
+
+## Folder Structure
+
+```
+logo-processor/
+├── backend/
+│   ├── main.py          # FastAPI app, route definitions
+│   ├── processing.py    # CV transformation logic (grayscale, silhouette, border)
+│   ├── email_service.py # Email sending via smtplib
+│   ├── utils.py         # File validation (type + size)
+│   └── requirements.txt
+├── frontend/
+│   └── index.html       # Single-page upload UI
+├── outputs/             # Generated images (one UUID folder per request, gitignored)
+├── .env.example         # Environment variable template
+├── .gitignore
+└── README.md
+```
+
+---
+
+## Implementation Notes
+
+### Computer Vision Transformations
+
+| Output        | Algorithm                                                                                      |
+|---------------|-----------------------------------------------------------------------------------------------|
+| **Grayscale** | `cv2.COLOR_BGR2GRAY` → converted back to 3-channel for uniform PNG output                     |
+| **Silhouette**| Alpha-channel mask (PNG) or luminance threshold >240 (JPEG) → `cv2.findContours` + filled draw|
+| **Border**    | Morphological edge (dilate silhouette − original) combined with `cv2.Canny` internal edges    |
+
+### Transparency Handling
+
+For PNG images with transparency, the **alpha channel** is used as the foreground mask instead of luminance thresholding. Pixels with `alpha > 10` are treated as logo pixels.
+
+### Large Image Handling
+
+Images larger than 2000px on the longest side are automatically scaled down before processing to prevent memory issues and slow processing times.
+
+### Email Delivery
+
+Uses Python's built-in `smtplib` + `email.message.EmailMessage` — no external email library needed. STARTTLS is used for secure delivery. All 3 output files are attached as `image/png` MIME parts.
+
+### Security
+
+- Path traversal is prevented on the `/outputs/{job_id}/{filename}` endpoint by allowlisting valid filenames.
+- Each request creates an isolated UUID-named output directory.
+
+---
+
+## Troubleshooting
+
+| Problem | Solution |
+|---|---|
+| `email_status: "failed: ..."` | Check `.env` values; for Gmail, use an App Password (not your login password) |
+| `Image processing failed` | Ensure the uploaded file is a valid, non-corrupted PNG or JPEG |
+| Port already in use | Change `--port 8000` to another port in the uvicorn command |
+| `ModuleNotFoundError` | Run `pip install -r backend/requirements.txt` |
