@@ -1,4 +1,4 @@
-"""4-qubit VQC (3 StronglyEntangling-style layers = 36 quantum params) with four encodings, parameter-shift gradients, Adam.
+"""4-qubit VQC (3 layers of Rot on every wire + a fixed directed CNOT ring, range 1 in all layers = 36 quantum params; NOT qml.StronglyEntanglingLayers, whose CNOT range changes per layer) with four encodings, parameter-shift gradients, Adam.
  angle     : RY(x_i) on qubit i                      amplitude : 4 features -> amplitudes of qubits 0-1
  reupload  : angle block re-applied before each layer hybrid    : amplitude(x0,x1) on qubits 0-1 + RY(x2),RY(x3) on 2-3
 Classification: linear head 4->K, class-balanced cross-entropy.  Regression: linear head 4->1, MSE on target/y_scale.

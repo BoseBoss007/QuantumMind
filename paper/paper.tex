@@ -48,32 +48,74 @@ We instead reframe the contribution: rather than one fused dataset and one risk 
 Classical machine-learning classifiers have been applied to anxiety, depression and stress prediction \cite{ref14}, and deep convolutional networks have been applied to EEG-based depression screening \cite{ref15}, the latter requiring laboratory-grade acquisition hardware. Recent systematic reviews survey the sensors and wearable devices used for stress detection and monitoring \cite{ref3} and examine stress-monitoring models specifically through the lens of generalisation and reproducibility on unseen data \cite{ref4} --- a concern our subject-grouped evaluation protocol is designed to address. The VitaStress dataset \cite{ref16}, recorded with a wrist-worn Corsano CardioWatch under a standardised laboratory protocol, pairs physiological and motion signals with SAM self-assessments and reports 89\% accuracy for binary baseline-vs.-stress classification with Random Forest under leave-one-subject-out validation; it does not include smartphone behavioural signals or clinical instruments such as PHQ-9 or GAD-7, and evaluates only classical models. To our knowledge, quantum machine-learning models have not been systematically compared with classical baselines on public stress, affect and mental-health datasets of this kind.
 
 \subsection{Quantum Machine Learning}
-Biamonte et al.\ \cite{ref7} established that quantum algorithms can achieve polynomial-to-exponential speedups on certain structured problems. Schuld and Killoran \cite{ref8} formalised that parameterised quantum circuits implicitly compute kernel functions in exponentially large Hilbert spaces. Havl\'{\i}\v{c}ek et al.\ \cite{ref9} gave the first experimental demonstration of quantum kernel advantage on IBM Quantum hardware. Cerezo et al.\ \cite{ref10} surveyed VQC architectures, identifying StronglyEntanglingLayers as achieving near-maximal expressibility per layer.
+Biamonte et al.\ \cite{ref7} reviewed quantum algorithms with potential polynomial-to-exponential speedups on certain structured problems. Schuld and Killoran \cite{ref8} formalised that parameterised quantum circuits implicitly compute kernel functions in exponentially large Hilbert spaces. Havl\'{\i}\v{c}ek et al.\ \cite{ref9} experimentally implemented quantum-enhanced feature-space classifiers (a variational classifier and a quantum kernel estimator) on a superconducting processor, demonstrating feasibility rather than a practical quantum advantage. Cerezo et al.\ \cite{ref10} surveyed variational quantum algorithms, including hardware-efficient ansatz designs of the kind used here, together with their trainability challenges such as barren plateaus.
 
 \subsection{Quantum Encoding Strategies}
-Angle embedding (one qubit per feature, rotation-gate encoding) is among the simplest encodings and underlies much of the QML literature \cite{ref12}. Amplitude embedding achieves exponential compression by mapping $N$ features into $\log_2 N$ qubits as quantum-state amplitudes, at the cost of a more complex state-preparation circuit \cite{ref12}. Data re-uploading, introduced by P\'{e}rez-Salinas et al.\ \cite{ref6}, proved that re-encoding the input before each variational layer transforms a shallow circuit into a universal function approximator. To our knowledge, hybrid amplitude/angle encoding has not previously been evaluated across multiple independent real-world health-adjacent benchmarks --- the gap this paper addresses empirically.
+Angle embedding (one qubit per feature, rotation-gate encoding) is among the simplest encodings and underlies much of the QML literature \cite{ref12}. Amplitude embedding achieves exponential compression by mapping $N$ features into $\log_2 N$ qubits as quantum-state amplitudes, at the cost of a more complex state-preparation circuit \cite{ref12}. Data re-uploading, introduced by P\'{e}rez-Salinas et al.\ \cite{ref6}, showed that re-encoding the input at several points of a circuit can turn a shallow circuit into a universal quantum classifier. To our knowledge, hybrid amplitude/angle encoding has not previously been evaluated across multiple independent real-world health-adjacent benchmarks --- the gap this paper addresses empirically.
 
 \subsection{Gap Analysis and Reframed Contribution}
 No prior study we are aware of evaluates the same classical/quantum model family across four independent real cohorts spanning physiological, affective, and behavioural/self-report modalities while explicitly verifying and disclosing that the cohorts are disjoint. This is the central methodological contribution of the present version of QuantumMind: rather than presenting a single, larger, ostensibly multimodal dataset (which our provenance audit showed to be unsupportable without fabrication), we present four honest, independently-validated benchmarks under one shared architecture.
 
-\section{Preliminaries}
+\section{End-to-End System Architecture}
+\label{sec:architecture}
+Figure~\ref{fig:arch} shows the complete QuantumMind workflow, from the four raw public sources to the final classical-versus-quantum comparison. The workflow is organised in five numbered stages. Every stage is executed separately for each of the four datasets, and no stage merges rows across cohorts (Section~\ref{sec:provenance}).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.80\textwidth]{fig_arch_end_to_end.png}
+\caption{End-to-end QuantumMind system architecture. Four independent real data sources are converted into dataset-specific feature tables (Stage~1), split with subject/participant-aware or stratified person-level protocols (Stage~2), and passed through leakage-safe preprocessing fitted on the training partition only (Stage~3). The same preprocessed inputs feed an independent classical benchmark branch (4A) and a 4-qubit VQC benchmark branch (4B: encode $\rightarrow$ variational circuit $\rightarrow$ measure). Both branches are trained, compared and evaluated in Stage~5. The two branches are benchmarked independently and are not fused; all quantum results come from noiseless PennyLane \texttt{default.qubit} simulation.}
+\label{fig:arch}
+\end{figure*}
+
+\textbf{Stage 1 --- Independent real data sources and feature extraction.} The four sources are WESAD (Empatica E4 wrist signals with protocol labels), AMIGOS (ECG and GSR with self-assessment-manikin ratings), StudentLife (phone sensing with PHQ-9/PSS) and a public GAD-7 item-response survey (with per-item response latencies). Each source is converted into its own feature table: 60-second windows of HR, HRV, EDA, skin-temperature and accelerometer statistics (WESAD); per-trial ECG/GSR statistics paired with SAM ratings (AMIGOS); per-student behaviour summaries with PHQ-9-derived labels (StudentLife); and latency-derived features with the item answers deliberately excluded to avoid circularity (GAD-7). Acquisition details are given in Section~\ref{sec:provenance}. The resulting dataset-specific CSV tables stay separate.
+
+\textbf{Stage 2 --- Data splitting.} WESAD and AMIGOS are split by subject/participant identifier so that no individual spans train and test; GAD-7 and StudentLife have one row per person and use stratified person-level splits.
+
+\textbf{Stage 3 --- Leakage-safe preprocessing.} Standardisation, optional mutual-information (MI) selection of the top eight features, PCA to four components, and the final rescaling to $[0,\pi]$ are all fitted on the training partition only and applied unchanged to validation and test data (Section~\ref{sec:dataprep} gives the exact equations).
+
+\textbf{Stage 4A --- Classical benchmark branch.} Logistic Regression, RBF-SVM, Random Forest, XGBoost and a 3-layer MLP are tuned on the validation partition and evaluated once on the held-out test partition (Section~\ref{sec:methodology}).
+
+\textbf{Stage 4B --- Quantum VQC benchmark branch.} The four PCA-derived values enter a 4-qubit register through one of four encoders (angle, amplitude, data re-uploading, hybrid), pass through three trainable layers of single-qubit $\mathrm{Rot}$ gates plus a directed CNOT ring (36 trainable quantum parameters), and are read out as four Pauli-$Z$ expectation values $\langle Z_i\rangle$. A classical linear head maps these values to class scores or to a continuous score (Section~\ref{sec:quantumdesign}).
+
+\textbf{Stage 5 --- Training, comparison and evaluation.} The quantum branch is trained with exact parameter-shift gradients and Adam, using cross-entropy for classification and scaled mean-squared error for regression; the classical branch is trained with its own standard procedures. Accuracy, macro-F1, $R^2$ and RMSE, together with confusion matrices and training diagnostics, are reported for every model on every dataset.
+
+\textbf{Design principles.} Four principles follow from Figure~\ref{fig:arch}: (i)~\emph{no cross-cohort fusion}, because the cohorts are disjoint; (ii)~\emph{identical front-end for both branches}, so that classical and quantum models see the same preprocessed representations; (iii)~\emph{training-only statistics} for every fitted transform, and validation-only model and hyperparameter selection; and (iv)~\emph{one shared quantum architecture} evaluated unchanged on all four datasets, so that differences between datasets cannot be attributed to circuit re-design.
+
+\section{Quantum Preliminaries and Circuit Design}
+\label{sec:quantumdesign}
 \subsection{Quantum Machine Learning Basics}
-A qubit is the quantum analogue of a classical bit; a general single-qubit state is $|\psi\rangle = \alpha|0\rangle + \beta|1\rangle$ with $\alpha, \beta \in \mathbb{C}$ and $|\alpha|^2 + |\beta|^2 = 1$. A register of $n_q$ qubits lives in a Hilbert space $\mathbb{C}^{2^{n_q}}$; for the $n_q=4$ register used throughout this paper, that is $\mathbb{C}^{16}$, compared with only $\mathbb{R}^4$ for four classical real numbers. A Variational Quantum Circuit (VQC) splits its overall unitary $U(\theta)$ into a fixed encoding sub-circuit $U_{\text{enc}}(\mathbf{x})$, which loads classical data into the quantum state, and a trainable sub-circuit $U_{\text{var}}(\theta)$. After the circuit runs, we measure the Pauli-$Z$ expectation value $\langle Z_i \rangle$ on each qubit, a smooth, differentiable function of $\theta$. Because the rotation gates used here have eigenvalues $\pm\frac{1}{2}$, their expectation values obey the exact parameter-shift gradient rule \cite{ref17}:
+A qubit is the quantum analogue of a classical bit; a general single-qubit state is $|\psi\rangle = \alpha|0\rangle + \beta|1\rangle$ with $\alpha, \beta \in \mathbb{C}$ and $|\alpha|^2 + |\beta|^2 = 1$. A register of $n_q$ qubits lives in a Hilbert space $\mathbb{C}^{2^{n_q}}$; for the $n_q=4$ register used throughout this paper, that is $\mathbb{C}^{16}$, compared with only $\mathbb{R}^4$ for four classical real numbers. A Variational Quantum Circuit (VQC) splits its overall unitary $U(\mathbf{w})$ into a fixed encoding sub-circuit $U_{\text{enc}}(\mathbf{x})$, which loads classical data into the quantum state, and a trainable sub-circuit $U_{\text{var}}(\mathbf{w})$. After the circuit runs, we measure the Pauli-$Z$ expectation value $\langle Z_i \rangle$ on each qubit, a smooth, differentiable function of $\mathbf{w}$. The gates used in this paper are the single-qubit rotations
+\begin{align}
+R_Y(\alpha)&=e^{-i\alpha Y/2}=\begin{pmatrix}\cos\frac{\alpha}{2} & -\sin\frac{\alpha}{2}\\[2pt] \sin\frac{\alpha}{2} & \cos\frac{\alpha}{2}\end{pmatrix},\label{eq:rotations}\\
+R_Z(\beta)&=e^{-i\beta Z/2}=\begin{pmatrix}e^{-i\beta/2} & 0\\ 0 & e^{i\beta/2}\end{pmatrix},
+\end{align}
+the trainable generalised rotation
 \begin{equation}
-\frac{\partial \langle \hat{O} \rangle}{\partial \theta_j} = \frac{1}{2}\left[\langle \hat{O} \rangle\left(\theta_j + \frac{\pi}{2}\right) - \langle \hat{O} \rangle\left(\theta_j - \frac{\pi}{2}\right)\right]
+\mathrm{Rot}(\phi,\theta,\omega)=R_Z(\omega)\,R_Y(\theta)\,R_Z(\phi),
+\label{eq:rot}
+\end{equation}
+and the CNOT gate, which flips the target qubit when the control qubit is $|1\rangle$. Because each rotation is generated by a Pauli operator (eigenvalues $\pm\tfrac{1}{2}$ after the factor $\tfrac{1}{2}$ in the exponent), expectation values obey the exact parameter-shift gradient rule \cite{ref17}:
+\begin{equation}
+\frac{\partial \langle \hat{O} \rangle}{\partial w_j} = \frac{1}{2}\left[\langle \hat{O} \rangle\left(w_j + \frac{\pi}{2}\right) - \langle \hat{O} \rangle\left(w_j - \frac{\pi}{2}\right)\right]
 \label{eq:paramshift}
 \end{equation}
-which we use for all quantum-parameter gradients via PennyLane's parameter-shift differentiation mode \cite{ref18}, trained jointly with a classical linear read-out head via Adam \cite{ref19}.
+which we use for all quantum-parameter gradients via PennyLane's parameter-shift differentiation mode \cite{ref18}, trained jointly with a classical linear read-out head via Adam \cite{ref19}. Equation~(\ref{eq:paramshift}) is applied to each of the three rotation angles inside every $\mathrm{Rot}$ gate separately.
 
-\subsection{Data Encoding Strategies as Implemented}
-All four datasets are reduced, after standardisation, to exactly four principal components (Section~\ref{sec:features}) before entering a common 4-qubit register (Figure~\ref{fig:pipeline}). Four encoding strategies are implemented identically across all four datasets:
+\subsection{From Tabular Features to Rotation Angles}
+\label{sec:dataprep}
+Let $\mathbf{x}\in\mathbb{R}^{d}$ be the engineered feature vector of one sample. All statistics below are computed on the \emph{training} partition only. First, features are standardised, $\mathbf{z}=\mathbf{D}^{-1}(\mathbf{x}-\boldsymbol{\mu})$, where $\boldsymbol{\mu}$ and $\mathbf{D}=\mathrm{diag}(\boldsymbol{\sigma})$ are the training mean and standard deviation. In the MI-guided ablation (Section~\ref{sec:diagnostics}), $\mathbf{z}$ is first restricted to the eight features with highest mutual information with the target. The (possibly restricted) vector is then projected onto the first four principal axes, $\mathbf{p}=\mathbf{W}^{\top}\mathbf{z}\in\mathbb{R}^{4}$, and finally mapped to rotation angles by min--max scaling with training-split extrema:
+\begin{equation}
+\begin{aligned}
+\alpha_i&=\pi\cdot\mathrm{clip}\!\left(\frac{p_i-p_i^{\min}}{p_i^{\max}-p_i^{\min}+\varepsilon},\,0,\,1\right),\\
+&\quad\varepsilon=10^{-9},\ \ i=0,\dots,3.
+\end{aligned}
+\label{eq:anglescale}
+\end{equation}
+The clipping step only matters for validation/test samples that fall outside the training range. The vector $\boldsymbol{\alpha}=(\alpha_0,\dots,\alpha_3)\in[0,\pi]^4$ is the common input to all four encoders below; in particular the amplitude and hybrid encoders also receive these $[0,\pi]$-scaled values, not the raw principal components.
 
-\begin{itemize}
-\item \textbf{Angle embedding}: each of the 4 PCA components is rescaled to $[0,\pi]$ and applied as an $R_Y$ rotation on its own qubit: $|\psi\rangle = \bigotimes_i R_Y(\theta_i)|0\rangle$. One qubit per feature; highly interpretable; native hardware gates.
-\item \textbf{Amplitude embedding}: the 4-dimensional feature vector is $L_2$-normalised and loaded directly as the amplitudes of a 2-qubit sub-register ($2^2=4$ amplitudes) via a M\"{o}tt\"{o}nen-style state-preparation routine. Exponential compression at the cost of circuit-preparation complexity.
-\item \textbf{Data re-uploading} \cite{ref6}: the angle-encoding block is re-applied before each of the 3 variational layers rather than once at the start, increasing expressivity without adding qubits, at the cost of linearly increased circuit depth.
-\item \textbf{Hybrid (modality-aware) encoding}: the first 2 PCA components are amplitude-encoded onto qubits 0--1 and the last 2 are angle-encoded onto qubits 2--3; a shared CNOT-ring variational block then entangles the two sub-registers.
-\end{itemize}
+\subsection{Quantum Encoding Strategies as Implemented}
+\label{sec:encoders}
+All four datasets use the same four encoders (Figure~\ref{fig:pipeline}); the qubit register is always initialised in $|0000\rangle$ and the qubits are labelled $q_0,\dots,q_3$ with $q_0$ the most significant bit.
 
 \begin{figure}[!t]
 \centering
@@ -82,30 +124,244 @@ All four datasets are reduced, after standardisation, to exactly four principal 
 \label{fig:pipeline}
 \end{figure}
 
-\subsection{Variational Circuit and Training}
-Regardless of encoding, all four datasets share the same downstream circuit: 3 StronglyEntanglingLayers, each applying a generalised single-qubit rotation $\mathrm{Rot}(\phi,\varphi,\omega) = R_Z(\omega)R_Y(\varphi)R_Z(\phi)$ to every qubit followed by a CNOT ring, for $4 \times 3 \times 3 = 36$ trainable quantum parameters. A linear classical head maps the four Pauli-$Z$ expectation values to class logits (softmax, categorical cross-entropy, class-balanced sample weighting) or to a single continuous score (mean-squared error) for regression tasks. All parameters, quantum and classical, are optimised jointly via Adam.
+\subsubsection{Angle encoding}
+Each angle $\alpha_i$ is applied as an $R_Y$ rotation on its own qubit (Figure~\ref{fig:enc_angle}):
+\begin{equation}
+\begin{aligned}
+|\psi_{\text{ang}}(\boldsymbol{\alpha})\rangle&=\bigotimes_{i=0}^{3}R_Y(\alpha_i)|0\rangle\\
+&=\bigotimes_{i=0}^{3}\Big[\cos\tfrac{\alpha_i}{2}\,|0\rangle+\sin\tfrac{\alpha_i}{2}\,|1\rangle\Big].
+\end{aligned}
+\label{eq:angle}
+\end{equation}
+This is a product state, so the encoding itself creates no entanglement; its single-qubit expectation values are $\langle Z_i\rangle=\cos\alpha_i$ before the variational block. Because $\alpha_i\in[0,\pi]$, the map $\alpha_i\mapsto\cos\alpha_i$ is one-to-one, so no information about $\alpha_i$ is lost at the encoding stage. One qubit is used per feature, and the gates are native single-qubit rotations.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig_enc_angle.png}
+\caption{Angle encoding followed by the three-layer VQC. Four PCA-derived values are scaled to $[0,\pi]$ (Eq.~\ref{eq:anglescale}) and applied as $R_Y$ rotations; three layers of $\mathrm{Rot}$ gates plus the directed CNOT ring follow, and $\langle Z_i\rangle$ is measured on every qubit.}
+\label{fig:enc_angle}
+\end{figure*}
+
+\subsubsection{Amplitude encoding}
+The four scaled values are $L_2$-normalised and loaded as the four amplitudes of the two-qubit sub-register $(q_0,q_1)$ using PennyLane's M\"{o}tt\"{o}nen-style state preparation, while $q_2,q_3$ remain in $|0\rangle$ (Figure~\ref{fig:enc_amp}):
+\begin{equation}
+\begin{aligned}
+|\psi_{\text{amp}}(\boldsymbol{\alpha})\rangle&=\sum_{k=0}^{3}\tilde{\alpha}_k\,|k\rangle_{q_0q_1}\otimes|00\rangle_{q_2q_3},\\
+\tilde{\alpha}_k&=\frac{\alpha_k}{\|\boldsymbol{\alpha}\|_2},
+\end{aligned}
+\label{eq:amp}
+\end{equation}
+where $|k\rangle=|b_0b_1\rangle$ with $k=2b_0+b_1$. For non-negative real amplitudes, the state can be prepared exactly by one $R_Y$ on $q_0$ followed by a uniformly controlled $R_Y$ on $q_1$ (two $R_Y$ and two CNOT gates):
+\begin{equation}
+\begin{aligned}
+\beta_0&=2\arctan2\!\big(\sqrt{\tilde{\alpha}_2^2+\tilde{\alpha}_3^2},\sqrt{\tilde{\alpha}_0^2+\tilde{\alpha}_1^2}\big),\\
+\beta_1&=2\arctan2(\tilde{\alpha}_1,\tilde{\alpha}_0),\quad \beta_2=2\arctan2(\tilde{\alpha}_3,\tilde{\alpha}_2),
+\end{aligned}
+\label{eq:mottonen}
+\end{equation}
+with $R_Y(\beta_0)$ on $q_0$, then $R_Y\!\big(\tfrac{\beta_1+\beta_2}{2}\big)$ on $q_1$, $\mathrm{CNOT}_{q_0\to q_1}$, $R_Y\!\big(\tfrac{\beta_1-\beta_2}{2}\big)$ on $q_1$, and $\mathrm{CNOT}_{q_0\to q_1}$. We verified numerically that this closed form reproduces the PennyLane state to machine precision (Section~\ref{sec:resources}). Normalisation discards the overall scale of $\boldsymbol{\alpha}$, so only its direction on the non-negative orthant of $\mathbb{R}^4$ (three degrees of freedom) is encoded, in exchange for using only two qubits for the data; $\boldsymbol{\alpha}=\mathbf{0}$ would be undefined.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig_enc_amplitude.png}
+\caption{Amplitude encoding followed by the three-layer VQC. The four scaled PCA values are amplitude-embedded on wires $q_0,q_1$; wires $q_2,q_3$ start in $|0\rangle$ and become involved through the CNOT ring of the first layer.}
+\label{fig:enc_amp}
+\end{figure*}
+
+\subsubsection{Data re-uploading}
+Following P\'{e}rez-Salinas et al.\ \cite{ref6}, the angle-encoding block $S(\boldsymbol{\alpha})=\bigotimes_i R_Y(\alpha_i)$ is re-applied before each of the three variational layers $W_1,W_2,W_3$ (Section~\ref{sec:vqclayer}) rather than once at the start (Figure~\ref{fig:enc_reup}):
+\begin{equation}
+\begin{aligned}
+|\psi_{\text{reup}}(\boldsymbol{\alpha};\mathbf{w})\rangle=\;&W_3\,S(\boldsymbol{\alpha})\,W_2\,S(\boldsymbol{\alpha})\\
+&\cdot W_1\,S(\boldsymbol{\alpha})\,|0000\rangle.
+\end{aligned}
+\label{eq:reup}
+\end{equation}
+The re-uploaded rotations carry no trainable parameters, so the model still has 36 trainable quantum parameters. In the Fourier-series picture of encoded quantum models \cite{ref12}, a model with a single upload of each feature through a Pauli rotation can express frequencies $\{-1,0,1\}$ per feature, whereas three uploads extend this to $\{-3,\dots,3\}$; this is the sense in which re-uploading increases expressivity without adding qubits, at the cost of linearly increased circuit depth.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig_enc_reupload.png}
+\caption{Data re-uploading encoding followed by the three-layer VQC. The same four $R_Y(\alpha_i)$ rotations are re-applied before each of the three trainable layers.}
+\label{fig:enc_reup}
+\end{figure*}
+
+\subsubsection{Hybrid (modality-aware) encoding}
+The first two scaled values are amplitude-embedded on $(q_0,q_1)$ after a shift, and the last two are angle-encoded on $q_2,q_3$ (Figure~\ref{fig:enc_hyb}). The amplitude input is
+\begin{equation}
+x'_j=\alpha_j-\min(\alpha_0,\alpha_1)+\delta,\quad j\in\{0,1\},\quad \delta=0.1,
+\label{eq:hybshift}
+\end{equation}
+which is non-negative and non-zero by construction. Only two values are supplied to a two-qubit amplitude embedding, so they are zero-padded to $(x'_0,x'_1,0,0)$ and normalised. As a consequence, $q_0$ remains in $|0\rangle$ and $q_1$ is prepared in a single-qubit state:
+\begin{equation}
+\begin{aligned}
+|\psi_{\text{hyb}}\rangle=\;&|0\rangle_{q_0}\otimes\Big[\cos\tfrac{\eta}{2}|0\rangle+\sin\tfrac{\eta}{2}|1\rangle\Big]_{q_1}\\
+&\otimes R_Y(\alpha_2)|0\rangle_{q_2}\otimes R_Y(\alpha_3)|0\rangle_{q_3},
+\end{aligned}
+\label{eq:hyb}
+\end{equation}
+with $\eta=2\arctan2(x'_1,x'_0)=2\arctan2\big(\delta+\max(d,0),\,\delta+\max(-d,0)\big)$ and $d=\alpha_1-\alpha_0$. Hence the amplitude block of the hybrid encoder, as implemented, carries one real degree of freedom (the signed difference $d$ of the two leading components), and the encoder as a whole carries three. The shared CNOT ring in the variational block then entangles the two sub-registers.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig_enc_hybrid.png}
+\caption{Hybrid amplitude--angle encoding followed by the three-layer VQC. $(x'_0,x'_1)=(\alpha_0,\alpha_1)-\min(\alpha_0,\alpha_1)+0.1$ is amplitude-embedded on $q_0,q_1$ (Eq.~\ref{eq:hybshift}); $R_Y(\alpha_2)$ and $R_Y(\alpha_3)$ encode on $q_2,q_3$.}
+\label{fig:enc_hyb}
+\end{figure*}
+
+\begin{table}[!t]
+\caption{Properties of the four encoders as implemented (derived from Eqs.~\ref{eq:angle}--\ref{eq:hyb}).}
+\label{tab:encprops}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Encoder} & \textbf{Data qubits} & \textbf{Uploads} & \textbf{Encoded d.o.f.} & \textbf{Product state}\\
+\midrule
+Angle & 4 & 1 & 4 & yes\\
+Amplitude & 2 ($q_0,q_1$) & 1 & 3 (direction only) & no\\
+Re-upload & 4 & 3 & 4 & --\textsuperscript{a}\\
+Hybrid & 4 & 1 & 3 ($d,\alpha_2,\alpha_3$) & yes\\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\raggedright\scriptsize\textsuperscript{a}Entanglement is created by the CNOT rings between uploads. ``d.o.f.'': real degrees of freedom of $\boldsymbol{\alpha}$ that influence the encoded state. We make no claim that these properties explain the empirical differences reported in Section~\ref{sec:results}; testing that would require a dedicated ablation.
+\end{table}
+
+\subsection{Variational Layer and Circuit Terminology}
+\label{sec:vqclayer}
+Regardless of encoding, all four datasets share the same trainable circuit (Figure~\ref{fig:vqclayer}). One layer applies a $\mathrm{Rot}$ gate (Eq.~\ref{eq:rot}) with its own three angles to every qubit, followed by a directed ring of four CNOT gates applied in the order $q_0\!\to\!q_1$, $q_1\!\to\!q_2$, $q_2\!\to\!q_3$, $q_3\!\to\!q_0$:
+\begin{align}
+W_l(\mathbf{w}_l)&=C\cdot\bigotimes_{i=0}^{3}\mathrm{Rot}(\phi_{l,i},\theta_{l,i},\omega_{l,i}),\label{eq:layer}\\
+C&=\mathrm{CNOT}_{3\to0}\,\mathrm{CNOT}_{2\to3}\,\mathrm{CNOT}_{1\to2}\,\mathrm{CNOT}_{0\to1}.\nonumber
+\end{align}
+The full trainable block is $U_{\text{var}}(\mathbf{w})=W_3W_2W_1$ and the output state of the non-re-uploading encoders is $|\psi(\boldsymbol{\alpha};\mathbf{w})\rangle=U_{\text{var}}(\mathbf{w})\,U_{\text{enc}}(\boldsymbol{\alpha})|0000\rangle$. The parameter tensor $\mathbf{w}\in\mathbb{R}^{3\times4\times3}$ therefore contains $3\times4\times3=36$ trainable quantum parameters (3 layers, 4 qubits, 3 angles per $\mathrm{Rot}$); the CNOT ring has no parameters. Parameters are initialised from $\mathcal{N}(0,0.3^2)$.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{fig_vqc_layer.png}
+\caption{One implemented variational layer: trainable $\mathrm{Rot}(\phi,\theta,\omega)$ on each of the four qubits, followed by the directed CNOT ring $q_0\!\to\!q_1\!\to\!q_2\!\to\!q_3\!\to\!q_0$. The layer is repeated three times (12 trainable parameters per layer, 36 in total).}
+\label{fig:vqclayer}
+\end{figure}
+
+\emph{Terminology note.} The layer follows the ``Rot gates plus CNOT ring'' template of PennyLane's \texttt{StronglyEntanglingLayers}, but it is built explicitly from \texttt{qml.Rot} and \texttt{qml.CNOT} with a fixed nearest-neighbour ring (CNOT range~1) in \emph{all three} layers. PennyLane's template, in contrast, increases the CNOT range from layer to layer by default (ranges 1, 2, 3 for four qubits and three layers). We therefore describe the circuit as a hardware-efficient Rot-plus-CNOT-ring ansatz rather than as \texttt{StronglyEntanglingLayers}.
+
+\subsection{Measurement, Read-out and Loss}
+\label{sec:readout}
+Each circuit execution returns the four expectation values
+\begin{equation}
+z_i(\boldsymbol{\alpha};\mathbf{w})=\langle\psi(\boldsymbol{\alpha};\mathbf{w})|Z_i|\psi(\boldsymbol{\alpha};\mathbf{w})\rangle\in[-1,1],\quad i=0,\dots,3,
+\label{eq:expval}
+\end{equation}
+computed analytically (no shot noise) by the \texttt{default.qubit} simulator. For $K$-class classification a linear head with weights $\mathbf{A}\in\mathbb{R}^{4\times K}$ and bias $\mathbf{b}\in\mathbb{R}^{K}$ produces class probabilities $\mathbf{p}=\mathrm{softmax}(\mathbf{A}^{\top}\mathbf{z}+\mathbf{b})$, and training minimises a class-balanced cross-entropy over a mini-batch $\mathcal{B}$:
+\begin{align}
+\mathcal{L}_{\text{clf}}&=-\frac{\sum_{n\in\mathcal{B}}s_n\sum_{k=1}^{K}y_{nk}\log(p_{nk}+10^{-9})}{\sum_{n\in\mathcal{B}}s_n},\label{eq:loss}\\
+s_n&=\frac{N}{K\,N_{y_n}},\nonumber
+\end{align}
+where $N$ is the number of training rows and $N_{y_n}$ the number of rows of the class of sample $n$. For regression, a scalar head gives $\hat{y}=\mathbf{a}^{\top}\mathbf{z}+b$ and the loss is the mean-squared error against the target divided by a fixed scale constant $y_{\text{scale}}$ (e.g.\ 21 for the GAD-7 score), $\mathcal{L}_{\text{reg}}=\frac{1}{|\mathcal{B}|}\sum_{n}(\hat{y}_n-y_n/y_{\text{scale}})^2$; predictions are multiplied back by $y_{\text{scale}}$. The classical head adds $4K+K$ parameters for classification ($15$ for $K{=}3$ and $20$ for $K{=}4$) and $5$ for regression.
+
+\subsection{Gradient Computation and Optimisation}
+\label{sec:gradients}
+The gradient of the loss with respect to a quantum parameter $w_j$ follows from the chain rule,
+\begin{equation}
+\frac{\partial\mathcal{L}}{\partial w_j}=\sum_{i=0}^{3}\frac{\partial\mathcal{L}}{\partial z_i}\,\frac{\partial z_i}{\partial w_j},
+\label{eq:chain}
+\end{equation}
+where $\partial\mathcal{L}/\partial z_i$ is obtained by ordinary automatic differentiation of the classical head and loss, and $\partial z_i/\partial w_j$ by Eq.~(\ref{eq:paramshift}). Each of the 36 quantum parameters needs two shifted circuit executions, i.e.\ $2\times36=72$ executions per sample per training step (each returning all four $z_i$); this is the cost that motivates the training-subsample sizes disclosed in Section~\ref{sec:methodology}. The data angles $\boldsymbol{\alpha}$ are inputs, not trainable parameters. All quantum and classical parameters are updated jointly by Adam \cite{ref19} with mini-batch size 32 and a fixed random seed (42). The checkpoint with the best \emph{validation} macro-F1 (classification) or $R^2$ (regression) is retained; test data are never used for checkpoint selection.
+
+\subsection{Circuit Resources and a Worked Example}
+\label{sec:resources}
+Table~\ref{tab:resources} lists the logical resources of the four circuits, counted from the implemented PennyLane circuits (device-level specification; each amplitude embedding is counted as one state-preparation block). Table~\ref{tab:worked} gives a numerical walk-through of the encoding stage and of the forward pass at the initial parameters, for one \emph{illustrative} input vector $\boldsymbol{\alpha}=(0.5,1.2,2.0,2.8)$ rad. This vector is a teaching example and is not taken from any dataset; the numbers in Table~\ref{tab:worked} are therefore not experimental results. The script \texttt{scripts/verify\_circuit\_math.py} in the code repository reproduces every identity above (Eqs.~\ref{eq:paramshift}, \ref{eq:angle}, \ref{eq:amp}, \ref{eq:mottonen}, \ref{eq:hyb}) numerically, with agreement to $\lesssim10^{-9}$ in each case.
+
+\begin{table}[!t]
+\caption{Logical circuit resources of the four VQC variants (4 qubits, 3 layers).}
+\label{tab:resources}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{Encoder} & $R_Y$ & \textbf{AmpEmb} & \textbf{Rot} & \textbf{CNOT} & \textbf{Gates} & \textbf{Depth} & \textbf{Train.\ params}\\
+\midrule
+Angle & 4 & 0 & 12 & 12 & 28 & 16 & 36\\
+Amplitude & 0 & 1 & 12 & 12 & 25 & 16 & 36\\
+Re-upload & 12 & 0 & 12 & 12 & 36 & 18 & 36\\
+Hybrid & 2 & 1 & 12 & 12 & 27 & 16 & 36\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\caption{Worked example for the \emph{illustrative} input $\boldsymbol{\alpha}=(0.5,1.2,2.0,2.8)$ (not dataset data). Top: state after encoding. Bottom: $\langle Z_0\rangle,\dots,\langle Z_3\rangle$ after the full circuit at the seed-42 initial weights.}
+\label{tab:worked}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Quantity} & \textbf{Value}\\
+\midrule
+Angle: $\cos\alpha_i$ & $(0.878,\,0.362,\,-0.416,\,-0.942)$\\
+Amplitude: $\tilde{\boldsymbol{\alpha}}$ & $(0.136,\,0.326,\,0.544,\,0.761)$\\
+Hybrid: $(x'_0,x'_1)$; $\eta$ & $(0.1,0.8)$; $2.893$ rad\\
+\midrule
+Angle: $\langle Z_{0..3}\rangle$ & $(0.607,\,-0.197,\,0.290,\,-0.836)$\\
+Amplitude: $\langle Z_{0..3}\rangle$ & $(-0.061,\,-0.054,\,0.903,\,-0.457)$\\
+Re-upload: $\langle Z_{0..3}\rangle$ & $(-0.320,\,-0.332,\,-0.082,\,0.239)$\\
+Hybrid: $\langle Z_{0..3}\rangle$ & $(-0.605,\,0.135,\,0.298,\,-0.810)$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Configuration}
+\label{sec:trainconfig}
+Table~\ref{tab:hyper} summarises the training configuration shared by all quantum models.
+
+\begin{table}[!t]
+\caption{Shared quantum-model configuration.}
+\label{tab:hyper}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{4.3cm}p{3.9cm}@{}}
+\toprule
+\textbf{Item} & \textbf{Setting}\\
+\midrule
+Qubits / layers / quantum parameters & 4 / 3 / 36\\
+Parameter initialisation & $\mathcal{N}(0,0.3^2)$ (quantum and head)\\
+Gradient method & exact parameter-shift (Eq.~\ref{eq:paramshift})\\
+Optimiser, learning rate & Adam, 0.04--0.05\\
+Mini-batch size, random seed & 32, 42\\
+Epochs (GAD-7 / WESAD / AMIGOS / StudentLife) & 6 / 6 / 6 / 10\\
+Simulator, measurement & \texttt{default.qubit}, analytic $\langle Z_i\rangle$\\
+Checkpoint criterion & best validation macro-F1 (or $R^2$)\\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \section{Data Provenance and Acquisition}
 \label{sec:provenance}
 This section documents, in full, how each dataset was acquired and processed, including every methodological limitation and correction made during the process. We follow this level of disclosure deliberately: a prior version of this project used a synthetically generated dataset without adequately labelling it as such, and we consider explicit, itemised provenance reporting the appropriate corrective going forward.
 
 \subsection{Provenance Verification and the Disjoint-Cohort Finding}
-Before any modelling, we cross-checked participant/subject identifiers across all candidate source corpora available to us: WESAD (subjects S2--S17, excluding S1/S5/S12 per the dataset's own documented exclusions), AMIGOS (participants P01--P40), StudentLife (students u00--u59), and a public GAD-7 item-response corpus (anonymised respondent export IDs). No identifier appears in more than one source. This is expected --- each is an independent study with its own recruitment --- but it has a direct methodological consequence: a single feature vector combining, say, one WESAD subject's heart-rate statistics with one StudentLife student's sleep statistics would necessarily pair unrelated people, which is a form of data fabrication regardless of whether the underlying numbers are individually real. We therefore report four independent benchmarks rather than one fused one.
+Before any modelling, we cross-checked participant/subject identifiers across all candidate source corpora available to us: WESAD (the public release provides subjects S2--S11 and S13--S17; subject S5 was not used in our processed table, leaving 14 subjects), AMIGOS (participants P01--P40), StudentLife (students u00--u59), and a public GAD-7 item-response corpus (anonymised respondent export IDs). No identifier appears in more than one source. This is expected --- each is an independent study with its own recruitment --- but it has a direct methodological consequence: a single feature vector combining, say, one WESAD subject's heart-rate statistics with one StudentLife student's sleep statistics would necessarily pair unrelated people, which is a form of data fabrication regardless of whether the underlying numbers are individually real. We therefore report four independent benchmarks rather than one fused one.
 
 \subsection{WESAD --- Wearable Stress and Affect Detection}
 WESAD \cite{ref26} is a public dataset of physiological recordings from Empatica E4 wrist devices (and RespiBAN chest devices, not used here) collected under a laboratory protocol comprising baseline, the Trier Social Stress Test (TSST), meditation, and an amusing-video condition, for 15 subjects. We downloaded, per subject, the wrist-worn E4 channel CSVs (BVP, ACC, EDA, TEMP, HR, IBI) and each subject's \texttt{quest.csv} protocol-timing file (real experimenter-recorded start/end times per condition). We deliberately did not use the $\sim$1GB per-subject raw \texttt{.pkl} files (which additionally bundle the 700Hz chest ECG channel, unnecessary for a wrist-sensor-only design matching the paper's original specification).
 
-Raw signals were segmented into 60-second non-overlapping windows within each labelled condition interval, yielding 683 real windows across 14 subjects (one subject, S12, was unavailable). Per window we computed mean/SD heart rate and skin temperature (from HR.csv), RMSSD and SD of inter-beat intervals (from IBI.csv), mean/SD/peak-count of electrodermal activity (from EDA.csv), and mean/SD of tri-axial accelerometer magnitude (from ACC.csv). Two engineered ratios (HRV-to-HR ratio, sympathetic load) were added following the same formulas as the original single-dataset design.
+Raw signals were segmented into 60-second non-overlapping windows within each labelled condition interval, yielding 683 real windows across 14 subjects (of the 15 subjects in the public release, S5 was not used). Per window we computed mean/SD heart rate and skin temperature (from HR.csv), RMSSD and SD of inter-beat intervals (from IBI.csv), mean/SD/peak-count of electrodermal activity (from EDA.csv), and mean/SD of tri-axial accelerometer magnitude (from ACC.csv). Two engineered ratios (HRV-to-HR ratio, sympathetic load) were added following the same formulas as the original single-dataset design.
 
 A disclosed approximation: condition-boundary timestamps in \texttt{quest.csv} are given relative to the overall session and were applied directly to each E4 channel's own internal clock (its first-line timestamp), since exact double-tap hardware synchronisation --- available only in the unused \texttt{.pkl} --- was not extracted. Window-to-condition assignment may therefore carry a boundary uncertainty on the order of seconds to roughly a minute. We surfaced this in practice: EDA peak count (a phasic sympathetic-arousal marker) rises correctly from baseline (43.4/window) to stress (59.6/window), matching the literature (Figure~\ref{fig:wesad_eda}), while mean heart rate paradoxically drops slightly from baseline to stress --- most likely a known wrist-PPG artefact (peripheral vasoconstriction under acute stress degrades blood-volume-pulse signal quality at the wrist relative to chest ECG), and we report both findings rather than only the confirmatory one.
 
 \subsection{AMIGOS --- Affect, Personality and Mood Research on Individuals and Groups}
-AMIGOS \cite{ref27} records physiological signals (14-channel EEG, 2-channel ECG, 1-channel GSR, resampled to 128Hz) while participants watch short and long emotion-eliciting video clips, together with real self-reported valence, arousal, dominance, and liking on the 1--9 Self-Assessment Manikin scale per clip. We obtained the official MATLAB preprocessed-data release (\texttt{Data\_Preprocessed\_P\{ID\}.mat}) for 15 of the available participants (P01, P07, P08, P12--P40). Each file contains up to 20 trials (16 short clips plus 4 long self-elicitation clips); per trial we extracted mean/SD of both ECG channels and mean/SD/peak-count of GSR, paired with the real valence/arousal/dominance/liking ratings for that trial.
+AMIGOS \cite{ref27} records physiological signals (14-channel EEG, 2-channel ECG, 1-channel GSR, resampled to 128Hz) while participants watch short and long emotion-eliciting video clips, together with real self-reported valence, arousal, dominance, and liking on the 1--9 Self-Assessment Manikin scale per clip. We obtained the official MATLAB preprocessed-data release (\texttt{Data\_Preprocessed\_P\{ID\}.mat}) for 15 of the available participants (P01, P07, P08, P12--P15, P22--P25, P28, P36, P37, P40). Each file contains up to 20 trials (16 short clips plus 4 long self-elicitation clips); per trial we extracted mean/SD of both ECG channels and mean/SD/peak-count of GSR, paired with the real valence/arousal/dominance/liking ratings for that trial.
 
-Two real, disclosed data-quality issues were identified and handled without fabrication: (i) the four long self-elicitation trials are genuinely absent (recorded as empty arrays) for participants P08, P24, and P28, consistent with AMIGOS's own documented data-completeness notes; (ii) a number of trials across several participants contain non-finite (NaN/Inf) samples in the raw signal --- 21 trials in total were excluded on this basis (most severely for P23: 5 of 20, and P24: 7 of 20, leaving P24 with only 9 usable trials). Excluded trials were dropped, never imputed. The final AMIGOS working set comprises 273 real trials across all 15 participants.
+Two real, disclosed data-quality issues were identified and handled without fabrication: (i) the four long self-elicitation trials are genuinely absent (recorded as empty arrays) for participants P08, P24, and P28, consistent with AMIGOS's own documented data-completeness notes; (ii) a number of trials across several participants contain non-finite (NaN/Inf) samples in the raw signal --- 15 trials in total were excluded on this basis (P12: 1, P22: 2, P23: 5, P24: 7; P24 was left with only 9 usable trials). Excluded trials were dropped, never imputed. The final AMIGOS working set comprises 273 real trials across all 15 participants ($15\times20=300$ nominal trials, minus 12 absent long trials, minus 15 excluded trials).
 
 \subsection{StudentLife --- Behavioural Sensing with Clinical Self-Report}
-The Dartmouth StudentLife dataset \cite{ref28} is the only one of our four sources with genuine within-person, two-modality pairing: real Android/iOS-era phone-sensing behavioural aggregates (screen time, sleep duration and variability, sedentary percentage, nocturnal usage) and real pre-term PHQ-9 and PSS clinical instrument scores, collected from the same students over an academic term. We computed per-student behavioural summary features plus two engineered composites (sleep efficiency, digital burden, following the original design's formulas), and joined these with each student's real PHQ-9 severity band and PSS score. Three of 49 students lacked a recorded PHQ-9 and were dropped rather than imputed, leaving 46 real, complete student records. A step-count field was present in the schema but empty for every student in the extracted source table; we left it blank rather than filling it in, and it is not used as a model feature.
+The Dartmouth StudentLife dataset \cite{ref28} is the only one of our four sources with genuine within-person, two-modality pairing: real Android phone-sensing behavioural aggregates (screen time, sleep duration and variability, sedentary percentage, nocturnal usage) and real pre-term PHQ-9 and PSS clinical instrument scores, collected from the same students over an academic term. We computed per-student behavioural summary features plus two engineered composites (sleep efficiency, digital burden, following the original design's formulas), and joined these with each student's real PHQ-9 severity band and PSS score. Three of 49 students lacked a recorded PHQ-9 and were dropped rather than imputed, leaving 46 real, complete student records. A step-count field was present in the schema but empty for every student in the extracted source table; we left it blank rather than filling it in, and it is not used as a model feature.
 
 \subsection{GAD-7 Anxiety-Screening Survey}
 To cover the one self-report instrument (GAD-7) absent from StudentLife, we incorporated a large, independent, public GAD-7 item-response dataset: 24{,}292 anonymised respondents' answers to all seven GAD-7 items, per-item response latency, computed total score (0--21, verified against the standard scoring rule), and clinical severity band (minimal/mild/moderate/severe, boundaries verified to match the official 0--4/5--9/10--14/15--21 convention). No duplicate respondent IDs and no missing values were found. Because \texttt{gad7\_score} is definitionally the sum of the seven item responses, we do not use the item answers as predictive features for that respondent's own score or severity --- doing so would be circular, not predictive. Instead, the predictive task uses only the seven real per-item response latencies (plus derived summary statistics), a genuinely non-trivial behavioural-latency-predicts-self-report-outcome task.
@@ -115,7 +371,9 @@ To cover the one self-report instrument (GAD-7) absent from StudentLife, we inco
 \caption{Real sample sizes and prediction targets across all four datasets. No synthetic rows are present in any dataset.}
 \label{tab:samplesizes}
 \centering
-\begin{tabular}{p{1.4cm}p{1.1cm}p{1.7cm}p{3.3cm}}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{1.3cm}p{1.0cm}p{1.5cm}p{3.4cm}}
 \toprule
 \textbf{Dataset} & \textbf{Real N} & \textbf{People} & \textbf{Prediction Target} \\
 \midrule
@@ -269,9 +527,9 @@ We consider this an important methodological finding in its own right: public me
 Five classical baselines are trained on the same MI/PCA-reduced feature representations (for direct comparability with the quantum models) as well as on the full engineered feature set: Logistic Regression, SVM with RBF kernel, Random Forest, XGBoost, and a 3-layer Multi-Layer Perceptron (64, 32 hidden units). Class-balanced sample weighting is applied throughout given real class imbalance in three of four datasets. Hyperparameters are selected via a small grid evaluated on the validation partition only; the resulting configuration is refit on train+validation and evaluated once on the held-out test partition.
 
 \subsection{Quantum Variational Circuit}
-All quantum models share the architecture described in Section~III: 4 qubits, 3 StronglyEntanglingLayers (36 quantum parameters), a linear classical read-out head, trained via the exact parameter-shift gradient rule with Adam (learning rate 0.04--0.05). Implementation uses PennyLane 0.45 with the \texttt{default.qubit} statevector simulator.
+All quantum models share the architecture described in Section~\ref{sec:quantumdesign}: 4 qubits, 3 Rot-plus-CNOT-ring layers (36 quantum parameters), a linear classical read-out head, trained via the exact parameter-shift gradient rule with Adam (learning rate 0.04--0.05). Implementation uses PennyLane 0.45 with the \texttt{default.qubit} statevector simulator.
 
-\textbf{Disclosed computational constraint.} Classical simulation of parameter-shift gradients requires, per training step, on the order of $2\times(\text{number of quantum parameters})$ circuit evaluations per sample in the batch. This is a real, literature-recognised constraint on NISQ-scale simulation research, not a shortcut: it meant that quantum-model training used class-balanced subsamples of 45--150 real training rows (drawn from the full real training partitions of up to 17{,}004 rows), and GAD-7 test-set evaluation used a 500-row stratified subsample rather than the full classical test set. We report exact subsample sizes with every result.
+\textbf{Disclosed computational constraint.} Classical simulation of parameter-shift gradients requires, per training step, on the order of $2\times(\text{number of quantum parameters})$ circuit evaluations per sample in the batch. This is a real, literature-recognised constraint on NISQ-scale simulation research, not a shortcut: it meant that quantum-model training used class-balanced subsamples of 30--150 real training rows (150 for GAD-7, 80 for WESAD, 60 for AMIGOS and all 30 available rows for StudentLife) (drawn from the full real training partitions of up to 17{,}004 rows), and GAD-7 test-set evaluation used a 500-row stratified subsample rather than the full classical test set. We report exact subsample sizes with every result.
 
 \subsection{Anti-Leakage and Anti-Overfitting Measures}
 \begin{itemize}
@@ -281,13 +539,18 @@ All quantum models share the architecture described in Section~III: 4 qubits, 3 
 \item \textbf{Fixed preprocessing statistics}: all scaling, PCA, and MI-ranking statistics are fit on the training partition only.
 \end{itemize}
 
+\subsection{Code Availability and Reproducibility}
+\label{sec:repro}
+The code, processed feature tables, split definitions and result tables are available at \url{https://github.com/BoseBoss007/QuantumMind}. The released \texttt{src/} directory is a consolidated re-implementation of the code that produced the reported experiments; the numbers in this paper are those of the original experiment session. Re-execution of the released code reproduces the StudentLife QM-Amplitude result (validation-F1 peak and test macro-F1 of 0.511) exactly, the AMIGOS classical regressors to within 0.002 and all five StudentLife classical baselines except the tuned Random Forest (macro-F1 0.111 on re-execution versus 0.167 reported, on an 8-row test set and with a different scikit-learn version), whereas the remaining quantum runs were not re-executed end-to-end after consolidation, so small run-to-run differences should be expected. The released quantum script also caps validation and test rows at a head-of-split subset, whereas the GAD-7 quantum test set used for the reported results was a 500-row stratified subsample, so GAD-7 quantum numbers regenerated with the released script will differ slightly. Every closed-form statement in Section~\ref{sec:quantumdesign} is checked against the implementation by \texttt{scripts/verify\_circuit\_math.py}.
+
+
 \section{Experimental Results}
 \label{sec:results}
 This section reports results for all four datasets under identical evaluation protocol: default and hyperparameter-tuned classical baselines, all four quantum encoding strategies, confusion matrices, and (where the target supports it) regression metrics (R\textsuperscript{2}, RMSE, VAF) alongside classification metrics (accuracy, macro-F1).
 
 \subsection{GAD-7 (n = 24{,}292 real respondents)}
 \begin{table}[!t]
-\caption{GAD-7: classical and quantum results ($n_{\text{train,quantum}}=120$--150 real class-balanced rows, $n_{\text{test,quantum}}=500$ real stratified rows).}
+\caption{GAD-7: classical and quantum results ($n_{\text{train,quantum}}=150$ real class-balanced rows, $n_{\text{test,quantum}}=500$ real stratified rows).}
 \label{tab:gad7}
 \centering
 \footnotesize
@@ -350,7 +613,8 @@ XGBoost attains the best classical macro-F1 (0.410); QM-Reupload attains the bes
 \caption{WESAD: 4-class real experimental condition classification.}
 \label{tab:wesad}
 \centering
-\footnotesize
+\scriptsize
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{lcccc}
 \toprule
 \textbf{Model} & \textbf{Type} & \textbf{Acc.\ (def.)} & \textbf{Acc.\ (tuned)} & \textbf{Macro-F1 (tuned)} \\
@@ -442,7 +706,8 @@ QM-Hybrid achieves the best macro-F1 of any model, classical or quantum (0.287),
 \caption{StudentLife: real PHQ-9-derived risk label from real behavioural features, $n_{\text{train}}=30$, $n_{\text{test}}=8$.}
 \label{tab:studentlife}
 \centering
-\footnotesize
+\scriptsize
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{lcccc}
 \toprule
 \textbf{Model} & \textbf{Type} & \textbf{Acc.\ (def.)} & \textbf{Acc.\ (tuned)} & \textbf{Macro-F1 (tuned)} \\
@@ -590,6 +855,8 @@ We corrected this by re-deciding between configurations using validation-partiti
 \label{tab:mi}
 \centering
 \scriptsize
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
 \begin{tabular}{llccc}
 \toprule
 \textbf{Dataset} & \textbf{Strategy} & \textbf{Val.\ selects} & \textbf{Proper F1} & \textbf{F1 if test-selected} \\
