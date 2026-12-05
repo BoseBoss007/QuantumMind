@@ -117,6 +117,7 @@ python -m src.quantum_models.vqc --task clf --dataset studentlife --strategy amp
   scikit-learn 1.8→1.9 difference), the StudentLife **QM-Amplitude** quantum run (reproduces val-F1 peak 0.739 and test F1 0.511 exactly), and all five
   AMIGOS classical regressors (match to ≤0.002). **The other quantum runs were not re-executed end-to-end**, so expect small run-to-run differences.
 * Quantum runs use fixed seeds but a head-of-split cap on val/test rows (`--n_val 300 --n_test 500`); for GAD-7 the paper's quantum test set was a 500-row *stratified* subsample, so GAD-7 quantum numbers regenerated with this script will differ slightly.
+* Circuit/figure tooling: `python scripts/verify_circuit_math.py` numerically checks every closed-form statement in the paper's circuit-design section against `src/quantum_models/vqc.py`; `python scripts/make_circuit_figures.py` regenerates the architecture and circuit figures in `paper/figs/`. See `docs/PRE_SUBMISSION_AUDIT.md` for open items.
 * StudentLife (n_test = 8) and AMIGOS (n_test = 55) are single-split estimates with high variance.
 * WESAD windows use approximate protocol/clock alignment (no hardware sync) — see paper §IV-B.
 
