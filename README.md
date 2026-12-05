@@ -5,7 +5,7 @@ under four encoding strategies — on **four independent, entirely real datasets
 
 > **Why four separate benchmarks instead of one fused dataset?** Provenance checks showed WESAD, AMIGOS, StudentLife and the GAD-7 survey
 > are *disjoint cohorts* — no person appears in more than one. Fusing them row-by-row would pair unrelated people, i.e. fabricate data. See
-> [`docs/DATA_CARD.md`](docs/DATA_CARD.md) and paper §IV.
+> [`docs/DATA_CARD.md`](docs/DATA_CARD.md) and paper §V.
 
 ## Headline results (best model per family, macro-F1, held-out test)
 
@@ -19,6 +19,28 @@ under four encoding strategies — on **four independent, entirely real datasets
 Classical wins on the two larger sets; quantum wins on the two smallest. This is a statement about *low-capacity models under data scarcity*,
 **not** a claim of quantum advantage (all quantum results are noiseless simulation; StudentLife's test set has only 8 rows).
 See the paper (`paper/paper.pdf`) for full tables, confusion matrices, training curves and limitations.
+
+> ⚠️ **Pre-submission status.** Two GAD-7 quantum numbers are still being verified by the authors and are listed here exactly as in the manuscript, unchanged:
+> the QM-Reupload macro-F1 (0.381; the manuscript's own validation-selected value is 0.363) and the GAD-7 quantum R²/RMSE in the results table.
+> Details and evidence: [`docs/PRE_SUBMISSION_AUDIT.md`](docs/PRE_SUBMISSION_AUDIT.md). No result files were modified in the latest manuscript update.
+
+## What changed in the latest manuscript update (PR #1)
+The paper now emphasises the quantum encoding and the VQC, with the equations and circuit diagrams that were implemented. **Section / table numbers shifted**: two new sections and four new tables were inserted before the old Section IV.
+
+| New in `paper/paper.tex` | Where | Content |
+|---|---|---|
+| End-to-end system architecture | §III, Fig. 1 | five-stage pipeline: sources → splits → leakage-safe preprocessing → classical branch / quantum branch → evaluation |
+| Features → rotation angles | §IV-B, Eq. 5 | standardise → PCA(4) → min-max to [0, π] with training-only statistics |
+| Four encoders with equations | §IV-C, Eqs. 6–11, Figs. 3–6 | angle, amplitude (closed-form Möttönen), re-upload, hybrid |
+| Variational layer | §IV-D, Eq. 12, Fig. 7 | `Rot` on each qubit + directed CNOT ring, 36 trainable parameters |
+| Read-out, loss, gradients | §IV-E/F, Eqs. 13–15 | ⟨Z_i⟩ → linear head → class-balanced cross-entropy; parameter-shift + chain rule |
+| Resources, worked example, config | §IV-G/H, Tables I–IV | gate counts and depth, illustrative forward pass (not dataset data), training settings |
+| Code availability | §VII-F | reproducibility caveats (see below) |
+
+![end-to-end architecture](paper/figs/fig_arch_end_to_end.png)
+
+Corrections made from the repo data (details in the audit): AMIGOS excluded trials 21 → **15** (273 total unchanged), AMIGOS participant list, WESAD subject S5, StudentLife is Android-only, quantum training-subsample sizes (150 / 80 / 60 / 30), and the circuit is **not** `qml.StronglyEntanglingLayers` (fixed CNOT range 1 in all layers).
+Section numbering used elsewhere in this README follows the revised paper: Provenance = §V, Methodology = §VII, Results = §VIII, Diagnostics = §IX; old Table VI (MI ablation) is now **Table X**.
 
 ## System architecture
 
@@ -73,8 +95,8 @@ flowchart TD
 ### Quantum model details
 | Item | Value |
 |---|---|
-| Qubits / layers | 4 / 3 (Rot gates + CNOT ring) → 36 quantum parameters; classical head `4·K + K` |
-| Encodings | **angle** (RY per qubit) · **amplitude** (4 features → 2-qubit amplitudes) · **re-upload** (angle block before every layer) · **hybrid** (amplitude on qubits 0-1, angle on 2-3) |
+| Qubits / layers | 4 / 3 (`Rot` on every wire + directed CNOT ring q0→q1→q2→q3→q0, range 1 in all layers; *not* `qml.StronglyEntanglingLayers`) → 36 quantum parameters; classical head `4·K + K` (paper §IV-D, Eq. 12) |
+| Encodings | **angle** (RY per qubit) · **amplitude** (4 features → 2-qubit amplitudes) · **re-upload** (angle block before every layer) · **hybrid** (amplitude on qubits 0-1, angle on 2-3; only two values are zero-padded into the 2-qubit embedding, so that block carries one degree of freedom, see paper §IV-C) |
 | Gradients / optimiser | exact parameter-shift rule, Adam (lr 0.04 clf / 0.05 reg) |
 | Loss | class-balanced cross-entropy (clf) · MSE on scaled target (reg) |
 | Model selection | best **validation** score checkpoint — never test |
@@ -85,7 +107,7 @@ flowchart TD
 * GAD-7 item answers are **not** used as features (score = sum of answers → circular); only response latencies.
 * Hyper-parameters chosen on validation; report both default and tuned metrics.
 * Quantum training uses a **class-balanced subsample of real rows** (parameter-shift simulation is costly). A proportional subsample left only ~3 real "high" cases on GAD-7 and made 3 of 4 models never predict that class — fixed, and disclosed in the paper.
-* An early MI-vs-blind-PCA comparison picked configs by *test* score (leakage); it was redone with validation-only selection (paper Table VI): MI selection gave **no validated gain**, so blind PCA is the headline configuration (`--no_mi`).
+* An early MI-vs-blind-PCA comparison picked configs by *test* score (leakage); it was redone with validation-only selection (paper Table X): MI selection gave **no validated gain**, so blind PCA is the headline configuration (`--no_mi`).
 
 ## Repository layout
 ```
@@ -95,8 +117,9 @@ src/utils/           data_splits.py (leak-safe splits)
 src/classical_models/ train_classical.py · train_classical_regression.py
 src/quantum_models/  vqc.py  (classification + regression, 4 encodings)
 results/             per-dataset result tables, confusion/epoch figures, Excel tables
-paper/               paper.tex · paper.pdf · references.bib · figs/ (fig01-fig44)
-docs/                DATA_CARD.md · architecture image        scripts/  run_all.sh · push_to_github.sh
+paper/               paper.tex · paper.pdf · references.bib · figs/ (fig01-fig44 + fig_arch_end_to_end, fig_enc_*, fig_vqc_layer)
+docs/                DATA_CARD.md · PRE_SUBMISSION_AUDIT.md · architecture image
+scripts/             run_all.sh · push_to_github.sh · verify_circuit_math.py · make_circuit_figures.py
 ```
 
 ## Quick start
@@ -119,7 +142,7 @@ python -m src.quantum_models.vqc --task clf --dataset studentlife --strategy amp
 * Quantum runs use fixed seeds but a head-of-split cap on val/test rows (`--n_val 300 --n_test 500`); for GAD-7 the paper's quantum test set was a 500-row *stratified* subsample, so GAD-7 quantum numbers regenerated with this script will differ slightly.
 * Circuit/figure tooling: `python scripts/verify_circuit_math.py` numerically checks every closed-form statement in the paper's circuit-design section against `src/quantum_models/vqc.py`; `python scripts/make_circuit_figures.py` regenerates the architecture and circuit figures in `paper/figs/`. See `docs/PRE_SUBMISSION_AUDIT.md` for open items.
 * StudentLife (n_test = 8) and AMIGOS (n_test = 55) are single-split estimates with high variance.
-* WESAD windows use approximate protocol/clock alignment (no hardware sync) — see paper §IV-B.
+* WESAD windows use approximate protocol/clock alignment (no hardware sync) — see paper §V-B.
 
 ## Citation & references
 See `paper/references.bib`. Reference entries marked "not independently verified" in that file should be checked before submission.
