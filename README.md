@@ -102,6 +102,40 @@ flowchart TD
 | Model selection | best **validation** score checkpoint — never test |
 | Simulator | PennyLane `default.qubit` (noiseless) |
 
+### Quantum circuits
+All four encoders feed the same trainable block: **3 layers**, each a trainable `Rot` on every qubit followed by a directed CNOT ring (12 parameters per layer, **36 in total**). Measurement is ⟨Z⟩ on each qubit, followed by a linear classical head. Full derivations are in paper §IV.
+
+**One variational layer** (identical for every encoder):
+
+![one variational layer](paper/figs/fig_vqc_layer.png)
+
+$$\mathrm{Rot}(\phi,\theta,\omega)=R_Z(\omega)R_Y(\theta)R_Z(\phi),\qquad W_l=C\cdot\bigotimes_{i=0}^{3}\mathrm{Rot}(\phi_{l,i},\theta_{l,i},\omega_{l,i})$$
+
+**1. Angle encoding**: each scaled PCA value `α_i ∈ [0, π]` becomes an `R_Y(α_i)` rotation on its own qubit.
+
+![angle encoding + VQC](paper/figs/fig_enc_angle.png)
+
+**2. Amplitude encoding**: the four values are L2-normalised and loaded as the amplitudes of qubits q0, q1; q2 and q3 start in |0⟩.
+
+![amplitude encoding + VQC](paper/figs/fig_enc_amplitude.png)
+
+**3. Data re-uploading**: the same `R_Y(α_i)` block is re-applied before each of the three layers (still 36 trainable parameters).
+
+![re-uploading encoding + VQC](paper/figs/fig_enc_reupload.png)
+
+**4. Hybrid encoding**: the first two values are shifted (`x'_j = α_j − min(α_0, α_1) + 0.1`) and amplitude-embedded on q0, q1; the last two use `R_Y` on q2, q3. Only two values are zero-padded into the 2-qubit embedding, so that block carries one degree of freedom (paper §IV-C).
+
+![hybrid encoding + VQC](paper/figs/fig_enc_hybrid.png)
+
+| Encoder | R_Y | AmpEmb | Rot | CNOT | Gates | Depth | Trainable params |
+|---|---|---|---|---|---|---|---|
+| Angle | 4 | 0 | 12 | 12 | 28 | 16 | 36 |
+| Amplitude | 0 | 1 | 12 | 12 | 25 | 16 | 36 |
+| Re-upload | 12 | 0 | 12 | 12 | 36 | 18 | 36 |
+| Hybrid | 2 | 1 | 12 | 12 | 27 | 16 | 36 |
+
+Counts are logical gates from the implemented PennyLane circuits (an amplitude embedding counts as one block). Reproduce the checks with `python scripts/verify_circuit_math.py`; regenerate the figures with `python scripts/make_circuit_figures.py`.
+
 ### Leakage / overfitting safeguards
 * WESAD & AMIGOS are split **by subject/participant**; scalers, MI ranking, PCA and AMIGOS tercile edges are fit on **train only**.
 * GAD-7 item answers are **not** used as features (score = sum of answers → circular); only response latencies.
