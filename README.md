@@ -90,7 +90,7 @@ flowchart TD
     R --> V["Visualisation and Research Paper: Figures and Performance Comparisons"]
 ```
 
-![encoding pipeline](docs/architecture_encoding_pipeline.png)
+![encoding pipeline](docs/encoding_pipeline.pdf)
 
 ### Quantum model details
 | Item | Value |
