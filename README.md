@@ -90,7 +90,7 @@ flowchart TD
     R --> V["Visualisation and Research Paper: Figures and Performance Comparisons"]
 ```
 
-![encoding pipeline](docs/Four-Qubit Quantum Feature Flowchart.png)
+![encoding pipeline](docs/Four-Qubit_Quantum_Feature_Flowchart.png)
 
 ### Quantum model details
 | Item | Value |
